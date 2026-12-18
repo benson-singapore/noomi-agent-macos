@@ -1,0 +1,56 @@
+# Noomi 发布工作流模板。
+# 启用方式：cp .claude/skills/noomi-release/assets/release.yml .github/workflows/release.yml
+#
+# 前提：项目要求 macOS 27 SDK（Xcode 27）。只有当 GitHub 托管的 runner 提供 Xcode 27 时
+# 才能在 CI 里构建；否则 "Select Xcode" 步骤会失败，此时请改用本地构建发布（见 SKILL.md）。
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # 需要 Apple Silicon runner；如有 macOS 27 runner，把这里改成对应的 label
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select Xcode 27
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_27*.app /Applications/Xcode-27*.app 2>/dev/null | sort -V | tail -n 1 || true)"
+          [ -n "$XCODE" ] || { echo "runner 上没有 Xcode 27，无法构建 macOS 27 项目"; ls /Applications | grep -i xcode; exit 1; }
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Check tag matches project version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          VERSION="$(.claude/skills/noomi-release/scripts/version.sh show | sed -n 's/^MARKETING_VERSION=//p')"
+          [ "$TAG" = "v$VERSION" ] || { echo "tag $TAG 与工程 MARKETING_VERSION v$VERSION 不一致"; exit 1; }
+
+      - name: Build DMG (ad-hoc signed)
+        run: .claude/skills/noomi-release/scripts/build-dmg.sh
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          DMG="$(ls build/Noomi-*-arm64.dmg | head -n 1)"
+          NOTES="docs/update/${TAG}.md"
+          if [ ! -f "$NOTES" ]; then
+            echo "Noomi ${TAG} 发布。" > "$RUNNER_TEMP/notes.md"; NOTES="$RUNNER_TEMP/notes.md"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Noomi $TAG" --notes-file "$NOTES"
+            gh release upload "$TAG" "$DMG" --clobber
+          else
+            gh release create "$TAG" "$DMG" --title "Noomi $TAG" --notes-file "$NOTES"
+          fi

@@ -1,0 +1,299 @@
+import AppKit
+import Observation
+import SwiftUI
+
+@Observable
+final class WardrobeState {
+    var visible = false
+    /// 0 → 1 while the card pops in.
+    var amount = 0.0
+    var message = ""
+}
+
+/// A frosted card of every look, opened by a shortcut at the pointer: pick one and she changes.
+final class WardrobePanelController: NSObject {
+    private let model: AppModel
+    private let panel = FloatingPanel()
+    private let state = WardrobeState()
+    private var hideTask: Task<Void, Never>?
+    private var clickMonitors: [Any] = []
+    private var keyMonitor: Any?
+    private var observing = false
+
+    static let columns = 4
+    static let cell: CGFloat = 104
+    static let spacing: CGFloat = 10
+    static let margin: CGFloat = 18
+    static let header: CGFloat = 48
+    static let maxRows = 3
+    static var width: CGFloat { CGFloat(columns) * cell + CGFloat(columns - 1) * spacing + 2 * margin }
+
+    init(model: AppModel) {
+        self.model = model
+        super.init()
+        panel.allowsKey = true
+        let host = FirstMouseHostingView(rootView: WardrobeRoot(model: model, state: state, close: { [weak self] in self?.close() }))
+        host.sizingOptions = []
+        let container = NSView()
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        panel.contentView = container
+    }
+
+    var isOpen: Bool { state.visible }
+
+    func set(level: NSWindow.Level) { panel.level = level }
+
+    func toggle() {
+        if state.visible { close() } else { open() }
+    }
+
+    func open() {
+        hideTask?.cancel()
+        hideTask = nil
+        if model.looks.isConfigured, model.looks.looks.isEmpty || stale { Task { await model.looks.refresh() } }
+        state.amount = 0
+        state.visible = true
+        place(at: NSEvent.mouseLocation)
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        watch()
+        observeSize()
+        DispatchQueue.main.async { [state] in
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.72)) { state.amount = 1 }
+        }
+    }
+
+    func close() {
+        guard state.visible else { return }
+        state.visible = false
+        unwatch()
+        withAnimation(.easeIn(duration: 0.18)) { state.amount = 0 }
+        hideTask?.cancel()
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(220))
+            guard let self, !Task.isCancelled else { return }
+            panel.orderOut(nil)
+            hideTask = nil
+        }
+    }
+
+    /// Not fetched for ten minutes: the list may be out of date.
+    private var stale: Bool {
+        guard let last = model.looks.lastRefresh else { return true }
+        return Date().timeIntervalSince(last) > 600
+    }
+
+    // MARK: Placement
+
+    private var height: CGFloat {
+        let count = model.looks.looks.count
+        let rows = min(Self.maxRows, max(1, (count + Self.columns - 1) / Self.columns))
+        // Rows are portrait + caption; an empty or unconfigured list shows a short note.
+        let body = count == 0 ? 90 : CGFloat(rows) * (Self.cell + 8) + CGFloat(rows - 1) * Self.spacing
+        return Self.header + body + Self.margin + 6
+    }
+
+    private var origin = NSPoint.zero
+
+    private func place(at pointer: NSPoint) {
+        origin = pointer
+        reposition()
+    }
+
+    private func reposition() {
+        let pointer = origin
+        let screen = (NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main)?.visibleFrame ?? .zero
+        guard screen != .zero else { return }
+        let size = CGSize(width: Self.width, height: min(height, screen.height - 16))
+        var x = pointer.x - size.width / 2
+        var y = pointer.y - size.height - 14
+        if y < screen.minY + 8 { y = min(pointer.y + 14, screen.maxY - size.height - 8) }
+        x = min(max(x, screen.minX + 8), screen.maxX - size.width - 8)
+        y = min(max(y, screen.minY + 8), screen.maxY - size.height - 8)
+        let frame = NSRect(origin: NSPoint(x: x, y: y), size: size).integral
+        if frame != panel.frame { panel.setFrame(frame, display: true) }
+    }
+
+    /// The card grows or shrinks with the number of looks.
+    private func observeSize() {
+        guard !observing else { return }
+        observing = true
+        withObservationTracking {
+            _ = model.looks.looks.count
+        } onChange: { [weak self] in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.observing = false
+                guard self.state.visible else { return }
+                self.reposition()
+                self.observeSize()
+            }
+        }
+    }
+
+    // MARK: Closing by clicking away or Esc
+
+    private func watch() {
+        unwatch()
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let check: () -> Void = { [weak self] in
+            guard let self, state.visible, !panel.frame.contains(NSEvent.mouseLocation) else { return }
+            close()
+        }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { _ in MainActor.assumeIsolated(check) }) {
+            clickMonitors.append(global)
+        }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            if event.window !== self?.panel { MainActor.assumeIsolated(check) }
+            return event
+        }) { clickMonitors.append(local) }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, state.visible, event.keyCode == 53 else { return event }
+            close()
+            return nil
+        }
+    }
+
+    private func unwatch() {
+        clickMonitors.forEach(NSEvent.removeMonitor)
+        clickMonitors = []
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+    }
+}
+
+private struct WardrobeRoot: View {
+    let model: AppModel
+    let state: WardrobeState
+    let close: () -> Void
+    @State private var failure = ""
+
+    private var looks: LookStore { model.looks }
+    private var inUse: Bool { model.settings.prefs.outfitID == Outfit.dailyID }
+    private let radius: CGFloat = 26
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            if looks.looks.isEmpty { empty } else { grid }
+        }
+        .padding(.horizontal, WardrobePanelController.margin)
+        .padding(.bottom, WardrobePanelController.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
+        .clipShape(.rect(cornerRadius: radius))
+        .scaleEffect(0.86 + 0.14 * state.amount)
+        .opacity(min(1, state.amount * 1.6))
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Text("换装").font(.headline)
+            if looks.isLoading { ProgressView().controlSize(.small) }
+            Spacer()
+            if let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
+                Button("换回今日") { choose(newest) }
+                    .buttonStyle(.plain)
+                    .font(.callout)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .glassEffect(.regular.interactive(), in: .capsule)
+            }
+            roundButton("arrow.clockwise", help: "刷新") { Task { await looks.refresh() } }
+                .disabled(looks.isLoading || !looks.isConfigured)
+            roundButton("xmark", help: "关闭", action: close)
+        }
+        .frame(height: WardrobePanelController.header)
+    }
+
+    private func roundButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
+                .frame(width: 26, height: 26)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .help(help)
+    }
+
+    private var empty: some View {
+        VStack(spacing: 8) {
+            Text(looks.error ?? (looks.isConfigured ? (looks.isLoading ? "正在拉取形象…" : "还没有形象，点右上角刷新。") : "还没有配置形象接口，请到 设置 → 换装 里填写。"))
+                .font(.callout)
+                .foregroundStyle(looks.error == nil ? Color.secondary : Color.red)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var grid: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(WardrobePanelController.cell), spacing: WardrobePanelController.spacing),
+                                     count: WardrobePanelController.columns),
+                      spacing: WardrobePanelController.spacing) {
+                ForEach(looks.looks) { look in
+                    WardrobeCard(store: looks, look: look, selected: inUse && look.id == looks.activeID) { choose(look) }
+                }
+                if looks.nextOffset > 0 {
+                    Color.clear.frame(height: 1)
+                        .id(looks.nextOffset)
+                        .onAppear { Task { await looks.loadMore() } }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func choose(_ look: Look) {
+        model.settings.prefs.outfitID = Outfit.dailyID
+        Task {
+            await looks.pick(look)
+            // Only put the card away if she really changed; otherwise the reason stays visible.
+            if looks.activeID == look.id { close() }
+        }
+    }
+}
+
+private struct WardrobeCard: View {
+    let store: LookStore
+    let look: Look
+    let selected: Bool
+    let action: () -> Void
+    @State private var image: NSImage?
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Color.white
+                    .overlay { if let image { Image(nsImage: image).resizable().scaledToFill() } }
+                    .overlay {
+                        if store.downloadingID == look.id {
+                            ProgressView().controlSize(.small).padding(8).background(.regularMaterial, in: .circle)
+                        }
+                    }
+                    .frame(width: 76, height: 76)
+                    .clipShape(.circle)
+                    .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1) }
+                    .overlay { Circle().stroke(selected ? Color.pink : .clear, lineWidth: 3).padding(-4) }
+                    .scaleEffect(hovering ? 1.07 : 1)
+                    .shadow(color: .black.opacity(0.18), radius: hovering ? 6 : 3, y: 2)
+                Text(look.id == store.looks.first?.id ? "\(look.title) · 最新" : look.title)
+                    .font(.caption)
+                    .foregroundStyle(selected ? Color.pink : .primary)
+                    .lineLimit(1)
+            }
+            .frame(width: WardrobePanelController.cell, height: WardrobePanelController.cell + 8)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
+        .help(look.summary)
+        .task(id: look) {
+            if let data = await store.picture(look) { image = Portrait.crop(data) }
+        }
+    }
+}

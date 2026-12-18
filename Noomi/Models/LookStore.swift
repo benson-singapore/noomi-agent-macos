@@ -1,0 +1,560 @@
+import Foundation
+import Observation
+
+/// The situations a clip can be played in. The five originals come with older looks; newer looks
+/// bring clips with all sorts of names, which are sorted into these.
+enum LookSlot: String, CaseIterable, Codable {
+    case idle, working, waking, thinking, celebrate, flirt, show
+
+    /// Which situations a clip is for, judging by its file name alone.
+    static func guess(_ fileName: String) -> [LookSlot] {
+        let name = fileName.lowercased()
+        let table: [(LookSlot, [String])] = [
+            (.celebrate, ["milestone", "level", "happy", "cheer", "jump", "laugh", "celebrat", "victory", "clap"]),
+            (.thinking, ["making", "think", "ponder", "chin", "wonder"]),
+            (.working, ["working", "typing", "laptop", "coding", "busy"]),
+            (.waking, ["waking", "wake", "stretch", "yawn", "sleep"]),
+            (.flirt, ["kiss", "heart", "wink", "pout", "blush", "cute", "shy", "love", "tease"]),
+            (.show, ["spin", "twirl", "turn", "pose", "hips", "beckon", "wave", "hair", "flip", "dance", "walk", "show"]),
+        ]
+        let found = table.filter { $0.1.contains { name.contains($0) } }.map(\.0)
+        return found.isEmpty ? [.idle] : found
+    }
+
+    init(mood: Mood) {
+        self = switch mood {
+        case .thinking: .thinking
+        case .working: .working
+        case .happy: .celebrate
+        case .poked: .flirt
+        case .acting(let slot): slot
+        case .calm, .daydream, .bored, .sleepy, .listening, .speaking, .confused: .idle
+        }
+    }
+
+    /// What to play when no clip was made for this situation, most fitting first.
+    var fallbacks: [LookSlot] {
+        switch self {
+        case .flirt: [.celebrate, .show, .idle]
+        case .show: [.waking, .celebrate, .idle]
+        case .idle: []
+        default: [.idle]
+        }
+    }
+
+    /// For the question put to the model.
+    var hint: String {
+        switch self {
+        case .idle: "待机、发呆、普通地说话（最常用）"
+        case .thinking: "思考、琢磨、回答问题前"
+        case .working: "工作、敲键盘、忙活、调用工具"
+        case .celebrate: "开心、庆祝、被夸奖、任务完成"
+        case .waking: "早安、伸懒腰、打哈欠、刚睡醒"
+        case .flirt: "撒娇、飞吻、比心、眨眼、被戳了、害羞卖萌"
+        case .show: "展示穿搭、转圈、摆姿势、招手叫人、打招呼"
+        }
+    }
+}
+
+extension LookSlot {
+    /// The clips are framed differently; keep the face large inside a small circle.
+    var framing: AvatarView.Framing {
+        switch self {
+        case .idle, .flirt, .show: .init(zoom: 1.25, focus: CGPoint(x: 0.5, y: 0.1))
+        case .working: .init(zoom: 1.2, focus: CGPoint(x: 0.3, y: 0.1))
+        case .waking: .init(zoom: 1.12, focus: CGPoint(x: 0.5, y: 0.2))
+        case .thinking: .init(zoom: 1.65, focus: CGPoint(x: 0.5, y: 0.06))
+        case .celebrate: .init(zoom: 1.15, focus: CGPoint(x: 0.5, y: 0.2))
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .idle: "待机 · 发呆 · 说话"
+        case .thinking: "思考中"
+        case .working: "工作"
+        case .celebrate: "开心"
+        case .waking: "伸懒腰"
+        case .flirt: "撒娇"
+        case .show: "展示"
+        }
+    }
+}
+
+/// One video of a look.
+struct LookVideo: Codable, Identifiable, Equatable {
+    /// Message id of the video in the album.
+    var id: Int
+    /// File name without extension.
+    var name: String
+    var path: String
+    /// `LookSlot` raw values it is played for.
+    var scenes: [String]
+
+    var slots: [LookSlot] { scenes.compactMap(LookSlot.init(rawValue:)) }
+
+    var label: String {
+        if name.hasPrefix("avatar") { return slots.first?.title ?? name }
+        return name.replacingOccurrences(of: "noomi-", with: "").replacingOccurrences(of: "-", with: " ")
+            .replacingOccurrences(of: "_", with: " ")
+    }
+}
+
+/// A video and where to play it from: nothing is kept on disk, the clips are streamed.
+struct LookClip: Identifiable {
+    var video: LookVideo
+    var url: URL
+    var id: Int { video.id }
+}
+
+/// One `#Noomi穿着` post: a captioned photo and the videos in the same album.
+struct Look: Codable, Identifiable, Equatable {
+    /// Message id of the captioned post.
+    var id: Int
+    var date: Date
+    var text: String
+    var thumbPath: String?
+    var photoPath: String?
+    /// Every video in the album. Looks saved before these were kept carry none and are fetched again.
+    var clips: [LookVideo]?
+    /// The situations of the clips were worked out by the model, not just from their names.
+    var tagged: Bool?
+
+    var title: String {
+        if let day = text.firstMatch(of: /#(\d{1,2}月\d{1,2}日)/) { return String(day.1) }
+        return date.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN")))
+    }
+
+    var summary: String {
+        text.replacing(/#\S+/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// Loads daily looks from the Telegram gateway and keeps the chosen one on disk.
+/// Today's look takes over every day at 12:05, also from a hand-picked one.
+@Observable
+final class LookStore {
+    static let tag = "#Noomi穿着"
+    private static let pageSize = 12
+
+    private(set) var looks: [Look] = []
+    private(set) var activeID: Int?
+    private(set) var isLoading = false
+    private(set) var error: String?
+    private(set) var lastRefresh: Date?
+    /// `offset_id` of the next, older page; 0 when there is none.
+    private(set) var nextOffset = 0
+    /// Set while a hand-picked look overrides the daily one.
+    private(set) var pickedAt: Date?
+
+    private let settings: AppSettings
+    private let folder = AppPaths.support.appendingPathComponent("looks", isDirectory: true)
+    private var indexURL: URL { folder.appendingPathComponent("index.json") }
+    private var activation = 0
+    private var lastAttempt = Date.distantPast
+    private var ticker: Task<Void, Never>?
+    /// Which of a situation's clips plays next time; moves on every time that situation ends.
+    private var rotation: [LookSlot: Int] = Dictionary(uniqueKeysWithValues: LookSlot.allCases.map { ($0, Int.random(in: 0..<100)) })
+    private var randomID: Int?
+    private(set) var downloadingID: Int?
+    /// What the last refresh found, e.g. "共 5 套，新增 1 套".
+    private(set) var note: String?
+    private var skipped = 0
+    private var used: [Int: Date] = [:]
+    /// How many looks keep their videos on disk.
+    static let keptLooks = 7
+
+    private struct Saved: Codable {
+        var looks: [Look]
+        var activeID: Int?
+        var pickedAt: Date?
+        var lastRefresh: Date?
+        var nextOffset: Int
+        /// When each look's videos were last put on, so the longest-unused can be dropped.
+        var used: [Int: Date]?
+    }
+
+    init(settings: AppSettings) {
+        self.settings = settings
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let data = try? Data(contentsOf: indexURL), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
+            looks = saved.looks.filter { $0.clips != nil }
+            activeID = saved.activeID
+            pickedAt = saved.pickedAt
+            lastRefresh = saved.lastRefresh
+            nextOffset = saved.nextOffset
+            used = saved.used ?? [:]
+            if looks.count != saved.looks.count {
+                // An older format: start over from the newest page.
+                nextOffset = 0
+                lastRefresh = nil
+            }
+        }
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.tick()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    var isConfigured: Bool { !settings.looksAPIKey.isEmpty && !settings.prefs.looksURL.isEmpty }
+    var active: Look? { looks.first { $0.id == activeID } }
+    /// Daily looks are set up and there is something to show.
+    var isReady: Bool { isConfigured && !looks.isEmpty }
+
+    /// The active look's clips: the copy on disk, or the web address while that is still missing.
+    private var ready: [LookClip] {
+        guard let look = active else { return [] }
+        return clips(look)
+    }
+
+    var hasClips: Bool { !ready.isEmpty }
+
+    /// What a request for `url` has to carry; the key only ever goes to the configured server.
+    func headers(for url: URL) -> [String: String] {
+        guard url.host() == endpoint?.host(), url.scheme == endpoint?.scheme else { return [:] }
+        let key = settings.looksAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return key.isEmpty ? [:] : ["X-API-Key": key]
+    }
+
+    private func remoteURL(_ path: String) -> URL? {
+        URL(string: path, relativeTo: endpoint)?.absoluteURL
+    }
+
+    /// A clip for a situation: one made for it, else for the nearest one, else any.
+    func clip(for slot: LookSlot) -> (url: URL, scene: LookSlot)? {
+        let all = ready
+        guard !all.isEmpty else { return nil }
+        for candidate in [slot] + slot.fallbacks {
+            let fits = all.filter { $0.video.slots.contains(candidate) }
+            if !fits.isEmpty {
+                let pick = fits[(rotation[candidate] ?? 0) % fits.count]
+                return (pick.url, candidate)
+            }
+        }
+        let pick = all[(rotation[.idle] ?? 0) % all.count]
+        return (pick.url, pick.video.slots.first ?? .idle)
+    }
+
+    /// A situation is over: next time it comes up, show another clip.
+    func advance(_ slot: LookSlot) {
+        rotation[slot, default: 0] += 1
+    }
+
+    /// Any clip at all, whatever is going on.
+    func randomClip() -> (url: URL, scene: LookSlot)? {
+        let all = ready
+        guard let pick = all.first(where: { $0.video.id == randomID }) ?? all.first else { return nil }
+        return (pick.url, pick.video.slots.first ?? .idle)
+    }
+
+    func rotateRandom() {
+        let all = ready
+        randomID = all.filter { $0.video.id != randomID }.randomElement()?.video.id ?? all.first?.video.id
+    }
+
+    /// Records which situations each clip is for, as worked out by the model.
+    func setScenes(_ lookID: Int, _ scenes: [Int: [LookSlot]]) {
+        guard let index = looks.firstIndex(where: { $0.id == lookID }) else { return }
+        looks[index].clips = looks[index].clips?.map { clip in
+            var clip = clip
+            if let slots = scenes[clip.id], !slots.isEmpty { clip.scenes = slots.map(\.rawValue) }
+            return clip
+        }
+        looks[index].tagged = true
+        save()
+    }
+
+    // MARK: Schedule
+
+    /// The most recent 12:05, local time.
+    static func dailyBoundary(before now: Date) -> Date {
+        let calendar = Calendar.current
+        let today = calendar.date(bySettingHour: 12, minute: 5, second: 0, of: now) ?? now
+        return today <= now ? today : calendar.date(byAdding: .day, value: -1, to: today) ?? today
+    }
+
+    private func tick() async {
+        guard isConfigured, !isLoading else { return }
+        let now = Date()
+        let boundary = Self.dailyBoundary(before: now)
+        let due = (lastRefresh ?? .distantPast) < boundary
+        // The 12:00 post can be late: keep asking until that day's look shows up.
+        let missing = (looks.first?.date ?? .distantPast) < Calendar.current.startOfDay(for: boundary)
+        let wait: TimeInterval = due ? 120 : 1800
+        guard due || missing, now.timeIntervalSince(lastAttempt) >= wait else {
+            // Clips can be missing after a failed download.
+            if let active, missingCount(active) > 0, downloadingID == nil, now.timeIntervalSince(lastAttempt) >= 120 {
+                lastAttempt = now
+                await activate(active)
+            }
+            return
+        }
+        await refresh()
+    }
+
+    // MARK: Loading
+
+    /// Reloads the newest page and, unless a look was picked since 12:05, shows the newest one.
+    func refresh() async {
+        guard !isLoading else { return }
+        isLoading = true
+        lastAttempt = Date()
+        defer { isLoading = false }
+        do {
+            skipped = 0
+            let page = try await fetchLooks(before: nil)
+            let known = Set(looks.map(\.id))
+            let added = page.looks.filter { !known.contains($0.id) }.count
+            let fresh = Set(page.looks.map(\.id))
+            let overlaps = page.looks.contains { known.contains($0.id) }
+            looks = (page.looks + looks.filter { !fresh.contains($0.id) }).sorted { $0.date > $1.date }
+            if !overlaps { nextOffset = page.next }
+            note = "共 \(looks.count) 套，新增 \(added) 套" + (skipped > 0 ? "；\(skipped) 条带标签的消息没找到视频，已跳过" : "")
+            lastRefresh = Date()
+            error = looks.isEmpty ? "这个话题里还没有带 \(Self.tag) 的内容" : nil
+            if let pickedAt, pickedAt < Self.dailyBoundary(before: Date()) { self.pickedAt = nil }
+            save()
+            if pickedAt == nil, let newest = looks.first { await activate(newest) }
+        } catch {
+            self.error = describe(error)
+        }
+    }
+
+    func loadMore() async {
+        guard !isLoading, nextOffset > 0 else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let page = try await fetchLooks(before: nextOffset)
+            let known = Set(looks.map(\.id))
+            looks += page.looks.filter { !known.contains($0.id) }
+            nextOffset = page.next
+            error = nil
+            save()
+        } catch {
+            self.error = describe(error)
+        }
+    }
+
+    func pick(_ look: Look) async {
+        // Choosing the newest one is the same as following along.
+        pickedAt = look.id == looks.first?.id ? nil : Date()
+        save()
+        await activate(look)
+    }
+
+    /// Switches to a look once its videos are on disk, so the character never goes blank; until
+    /// then the current look keeps playing. The oldest looks' videos are deleted beyond seven.
+    private func activate(_ look: Look) async {
+        activation += 1
+        let mine = activation
+        downloadingID = look.id
+        defer { if mine == activation { downloadingID = nil } }
+        let target = folder.appendingPathComponent(String(look.id), isDirectory: true)
+        try? FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        // One bad download must not keep the others from being used.
+        var lastError: Error?
+        for clip in look.clips ?? [] {
+            do {
+                try await download(clip.path, to: videoFile(look.id, clip))
+            } catch {
+                lastError = error
+            }
+        }
+        guard mine == activation else { return }
+        if let lastError, missingCount(look) == look.clips?.count {
+            self.error = describe(lastError)
+            return
+        }
+        activeID = look.id
+        used[look.id] = Date()
+        error = nil
+        prune()
+        save()
+    }
+
+    /// A look's videos on disk are kept for the seven most recently worn looks.
+    private func prune() {
+        let manager = FileManager.default
+        guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return }
+        let ids = names.compactMap { Int($0) }
+        let keep = Set(ids.sorted {
+            let a = used[$0] ?? .distantPast, b = used[$1] ?? .distantPast
+            return a == b ? $0 > $1 : a > b
+        }.prefix(Self.keptLooks))
+        for id in ids where !keep.contains(id) {
+            try? manager.removeItem(at: folder.appendingPathComponent(String(id), isDirectory: true))
+            used[id] = nil
+        }
+    }
+
+    /// Clips that should be on disk but are not.
+    private func missingCount(_ look: Look) -> Int {
+        (look.clips ?? []).filter { !FileManager.default.fileExists(atPath: videoFile(look.id, $0).path) }.count
+    }
+
+    private func videoFile(_ id: Int, _ clip: LookVideo) -> URL {
+        folder.appendingPathComponent("\(id)/v\(clip.id).mp4")
+    }
+
+    private func download(_ path: String, to file: URL) async throws {
+        if FileManager.default.fileExists(atPath: file.path) { return }
+        guard let url = remoteURL(path) else { throw ServiceError(message: "素材地址无效") }
+        let (temporary, response) = try await URLSession.shared.download(for: request(url))
+        try ServiceError.check(response)
+        if !FileManager.default.fileExists(atPath: file.path) {
+            try FileManager.default.moveItem(at: temporary, to: file)
+        }
+    }
+
+    /// All of a look's videos: from disk where they are, else straight from the server.
+    func clips(_ look: Look) -> [LookClip] {
+        // Read afresh: the model may have sorted them since.
+        let current = looks.first { $0.id == look.id } ?? look
+        return (current.clips ?? []).compactMap { clip in
+            let file = videoFile(look.id, clip)
+            if FileManager.default.fileExists(atPath: file.path) { return LookClip(video: clip, url: file) }
+            return remoteURL(clip.path).map { LookClip(video: clip, url: $0) }
+        }
+    }
+
+    private var pictures: [Int: Data] = [:]
+
+    /// The look's photo. Kept in memory only, and fetched again next launch.
+    func picture(_ look: Look) async -> Data? {
+        if let data = pictures[look.id] { return data }
+        guard let path = look.photoPath ?? look.thumbPath, let url = remoteURL(path) else { return nil }
+        guard let (data, response) = try? await URLSession.shared.data(for: request(url)),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        pictures[look.id] = data
+        return data
+    }
+
+    // MARK: Gateway
+
+    private struct Message: Decodable {
+        struct Media: Decodable {
+            var type: String
+            var file_name: String?
+            var url: String
+            var thumb_url: String?
+        }
+        var id: Int
+        var date: TimeInterval
+        var text: String?
+        var grouped_id: String?
+        var media: Media?
+    }
+
+    private struct Listing: Decodable {
+        var messages: [Message]
+        var next_offset_id: Int?
+    }
+
+    private struct Envelope: Decodable {
+        var data: Listing
+    }
+
+    private var endpoint: URL? {
+        URL(string: settings.prefs.looksURL.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private func request(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 60
+        // The key only ever goes to the configured server.
+        if url.host() == endpoint?.host(), url.scheme == endpoint?.scheme {
+            request.setValue(settings.looksAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                             forHTTPHeaderField: "X-API-Key")
+        }
+        return request
+    }
+
+    private func list(_ extra: [String: String]) async throws -> Listing {
+        guard let endpoint, var parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false),
+              parts.host != nil
+        else { throw ServiceError(message: "形象接口地址无效") }
+        var items = (parts.queryItems ?? []).filter { extra[$0.name] == nil }
+        items += extra.map { URLQueryItem(name: $0.key, value: $0.value) }
+        parts.queryItems = items
+        // A bare "#" or "+" would be read as something else by the server.
+        parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        let (data, response) = try await URLSession.shared.data(for: request(parts.url!))
+        try ServiceError.check(response, body: data)
+        // Replies are wrapped as {code, message, data}; accept the bare form too.
+        if let wrapped = try? JSONDecoder().decode(Envelope.self, from: data) { return wrapped.data }
+        return try JSONDecoder().decode(Listing.self, from: data)
+    }
+
+    /// Searches for tagged captions, then reads each one's album for the clips.
+    private func fetchLooks(before offset: Int?) async throws -> (looks: [Look], next: Int) {
+        var query = ["q": Self.tag, "limit": String(Self.pageSize)]
+        if let offset { query["offset_id"] = String(offset) }
+        let found = try await list(query)
+        var captions = found.messages.filter { $0.text?.contains(Self.tag) == true }
+        if offset == nil {
+            // The server's search can lag behind new posts, so the newest messages are read directly too.
+            if let recent = try? await list(["limit": "60"]) {
+                let have = Set(captions.map(\.id))
+                captions += recent.messages.filter { $0.text?.contains(Self.tag) == true && !have.contains($0.id) }
+            }
+        }
+        let tagged = captions.map(\.id).sorted()
+        // A day's album can still be filling up after its caption, so those are read again.
+        let settled = Date().addingTimeInterval(-36 * 3600).timeIntervalSince1970
+
+        var result: [Look] = []
+        for caption in captions {
+            let existing = looks.first { $0.id == caption.id }
+            if var known = existing, caption.date < settled {
+                known.photoPath = caption.media?.url
+                result.append(known)
+                continue
+            }
+            // Albums hold at most ten messages with neighbouring ids; the next caption ends this one's.
+            let nearby = try await list(["limit": "20", "offset_id": String(caption.id + 11)])
+            let end = tagged.first { $0 > caption.id } ?? Int.max
+            var videos: [LookVideo] = []
+            for message in nearby.messages.sorted(by: { $0.id < $1.id })
+            where message.id > caption.id && message.id < end && message.media?.type == "video"
+                && (caption.grouped_id == nil || message.grouped_id == caption.grouped_id) {
+                let media = message.media!
+                let name = ((media.file_name ?? "clip-\(message.id)") as NSString).deletingPathExtension
+                videos.append(LookVideo(id: message.id, name: name, path: media.url,
+                                        scenes: LookSlot.guess(name).map(\.rawValue)))
+            }
+            if var known = existing {
+                known.photoPath = caption.media?.url
+                // Keep the model's scene tags for clips it already sorted.
+                if videos.count > known.clips?.count ?? 0 {
+                    let old = Dictionary(uniqueKeysWithValues: (known.clips ?? []).map { ($0.id, $0) })
+                    known.clips = videos.map { old[$0.id] ?? $0 }
+                    known.tagged = nil
+                }
+                result.append(known)
+                continue
+            }
+            guard !videos.isEmpty else { skipped += 1; continue }
+            result.append(Look(id: caption.id, date: Date(timeIntervalSince1970: caption.date),
+                               text: caption.text ?? "",
+                               thumbPath: caption.media?.thumb_url, photoPath: caption.media?.url,
+                               clips: videos))
+        }
+        return (result.sorted { $0.date > $1.date }, found.next_offset_id ?? 0)
+    }
+
+    private func describe(_ error: Error) -> String {
+        if error.localizedDescription.hasPrefix("HTTP 401") { return "形象接口的 API Key 不对，请检查。" }
+        return "形象加载失败：\(error.localizedDescription)"
+    }
+
+    private func save() {
+        let saved = Saved(looks: looks, activeID: activeID, pickedAt: pickedAt,
+                          lastRefresh: lastRefresh, nextOffset: nextOffset, used: used)
+        if let data = try? JSONEncoder().encode(saved) {
+            try? data.write(to: indexURL, options: .atomic)
+        }
+    }
+}

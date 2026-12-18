@@ -1,0 +1,505 @@
+import AppKit
+import SwiftUI
+
+/// Both inputs. Clicking her opens the slim bar beside her; the shortcut opens a card with her face
+/// on its edge, wherever the pointer is, and tapping the face unfolds the conversation above it.
+struct ChatOverlay: View {
+    let model: AppModel
+    /// Not enough room on the left: sit on the character's right.
+    var onRight = false
+    var onClose: () -> Void
+    var onHistory: () -> Void
+    var onResize: (ChatResize) -> Void = { _ in }
+
+    static let padding: CGFloat = 14
+    static let face: CGFloat = 78
+    /// How far the face dips into the card.
+    static let overlap: CGFloat = 28
+    static let collapsedHeight: CGFloat = 220
+    static let expandedHeight: CGFloat = 500
+    static func width(scale: CGFloat) -> CGFloat { min(420, max(250, 300 * scale)) }
+    /// Roughly how tall the folded card is, to centre it on the pointer.
+    static let foldedCardHeight: CGFloat = 104
+
+    static func barWidth(scale: CGFloat) -> CGFloat { max(280, 300 * scale) }
+    static func barHeight(scale: CGFloat) -> CGFloat { max(40, 40 * scale) }
+
+    private var rich: Bool { model.inputStyle == .rich }
+
+    /// The slim bar grows out of the side that faces the character.
+    private var pop: AnyTransition {
+        .scale(scale: 0.6, anchor: onRight ? .leading : .trailing)
+            .combined(with: .opacity)
+            .combined(with: .offset(x: onRight ? -16 : 16))
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if model.inputOpen {
+                if rich {
+                    Card(model: model, onClose: onClose, onHistory: onHistory, onResize: onResize)
+                        .transition(.scale(scale: 0.88, anchor: .bottom).combined(with: .opacity))
+                } else {
+                    InputBar(model: model, onClose: onClose)
+                        .transition(pop)
+                }
+            }
+        }
+        .padding(Self.padding)
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: rich ? .bottom : (onRight ? .bottomLeading : .bottomTrailing))
+        .animation(.spring(response: 0.3, dampingFraction: 0.78), value: model.inputOpen)
+        .animation(.spring(response: 0.42, dampingFraction: 0.84), value: model.chatExpanded)
+    }
+}
+
+/// The slim input beside the character.
+private struct InputBar: View {
+    @Bindable var model: AppModel
+    var onClose: () -> Void
+    @FocusState private var focused: Bool
+
+    private var scale: CGFloat { model.settings.prefs.scale }
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField("和 \(model.settings.prefs.name) 说点什么…", text: $model.draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14 * scale))
+                .lineLimit(1...5)
+                .focused($focused)
+                .onSubmit(submit)
+                .onExitCommand(perform: onClose)
+                .padding(.vertical, 5)
+            Button {
+                if showsStop { model.stop() } else { submit() }
+            } label: {
+                Image(systemName: showsStop ? "stop.fill" : "arrow.up")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 26, height: 26)
+                    .background(.pink.gradient, in: .circle)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 7)
+        .padding(.vertical, 6)
+        .frame(width: ChatOverlay.barWidth(scale: scale))
+        .frame(minHeight: ChatOverlay.barHeight(scale: scale))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .task {
+            // The panel becomes key in the same runloop turn; focus right after it.
+            try? await Task.sleep(for: .milliseconds(60))
+            focused = true
+        }
+    }
+
+    private var showsStop: Bool {
+        (model.isGenerating || model.tts.isBusy) && model.draft.isEmpty
+    }
+
+    private func submit() {
+        let text = model.draft
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        model.draft = ""
+        model.send(text)
+        onClose()
+    }
+}
+
+enum ChatResize {
+    enum Edge { case left, right, top }
+    case begin
+    /// Pointer travel since `begin`, in screen points (y grows upwards).
+    case drag(Edge, dx: CGFloat, dy: CGFloat)
+    case end
+}
+
+/// A thin strip on the card's edge: the pointer turns into a resize arrow, dragging reports how far.
+struct ResizeHandle: NSViewRepresentable {
+    let edge: ChatResize.Edge
+    let onResize: (ChatResize) -> Void
+
+    final class HandleView: NSView {
+        var edge = ChatResize.Edge.right
+        var onResize: (ChatResize) -> Void = { _ in }
+        private var origin = NSPoint.zero
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.cursorUpdate, .activeAlways, .inVisibleRect],
+                                           owner: self))
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func cursorUpdate(with event: NSEvent) {
+            (edge == .top ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).set()
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func mouseDown(with event: NSEvent) {
+            origin = NSEvent.mouseLocation
+            onResize(.begin)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            let now = NSEvent.mouseLocation
+            onResize(.drag(edge, dx: now.x - origin.x, dy: now.y - origin.y))
+        }
+
+        override func mouseUp(with event: NSEvent) { onResize(.end) }
+    }
+
+    func makeNSView(context: Context) -> HandleView {
+        let view = HandleView()
+        view.edge = edge
+        view.onResize = onResize
+        return view
+    }
+
+    func updateNSView(_ view: HandleView, context: Context) {
+        view.edge = edge
+        view.onResize = onResize
+    }
+}
+
+/// Lets the card be dragged by its empty areas; buttons and text keep their own clicks.
+private struct WindowDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    }
+
+    func makeNSView(context: Context) -> NSView { DragView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
+// MARK: Card
+
+private struct Card: View {
+    @Bindable var model: AppModel
+    var onClose: () -> Void
+    var onHistory: () -> Void
+    var onResize: (ChatResize) -> Void
+
+    private var expanded: Bool { model.chatExpanded }
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            VStack(spacing: 0) {
+                if expanded {
+                    Conversation(model: model)
+                        .transition(.opacity)
+                }
+                InputCard(model: model, boxed: expanded, onClose: onClose)
+            }
+            .frame(maxWidth: .infinity, maxHeight: expanded ? .infinity : nil)
+            .glassEffect(.regular, in: .rect(cornerRadius: 24))
+            .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+            .overlay(alignment: .top) {
+                // The card's top edge is its handle.
+                WindowDragArea()
+                    .frame(height: ChatOverlay.overlap + 12)
+                    .help("拖动这里可以移动输入框")
+            }
+            .overlay(alignment: .leading) { ResizeHandle(edge: .left, onResize: onResize).frame(width: 9) }
+            .overlay(alignment: .trailing) { ResizeHandle(edge: .right, onResize: onResize).frame(width: 9) }
+            .overlay(alignment: .top) {
+                if expanded { ResizeHandle(edge: .top, onResize: onResize).frame(height: 7) }
+            }
+            .overlay(alignment: .topLeading) {
+                if expanded {
+                    round("xmark", help: "关闭", action: onClose).padding(10)
+                }
+            }
+            .overlay(alignment: .topTrailing) {
+                if expanded {
+                    round("arrow.up.left.and.arrow.down.right", help: "在聊天记录窗口中打开", action: onHistory)
+                        .padding(10)
+                }
+            }
+            .padding(.top, ChatOverlay.face - ChatOverlay.overlap)
+
+            Face(model: model)
+            if expanded {
+                StatusPill(model: model)
+                    .padding(.top, ChatOverlay.face - 6)
+                    .transition(.scale(scale: 0.7, anchor: .top).combined(with: .opacity))
+            }
+        }
+        .frame(maxHeight: expanded ? .infinity : nil)
+        .background { WindowDragArea() }
+    }
+
+    private func round(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 26, height: 26)
+                .glassEffect(.regular.interactive(), in: .circle)
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+/// Her moving portrait. Click to show or hide the conversation.
+private struct Face: View {
+    let model: AppModel
+    @State private var hovering = false
+
+    var body: some View {
+        let media = model.avatarMedia
+        Button {
+            model.chatExpanded.toggle()
+        } label: {
+            AvatarView(url: media.url, framing: media.framing, headers: media.headers, isVideo: media.isVideo)
+                .frame(width: ChatOverlay.face, height: ChatOverlay.face)
+                .background(.white)
+                .clipShape(.circle)
+                .overlay(Circle().stroke(.white.opacity(0.85), lineWidth: 2.5))
+                .shadow(color: .black.opacity(0.22), radius: 7, y: 2)
+                .scaleEffect(hovering ? 1.06 : 1)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: hovering)
+        .help(model.chatExpanded ? "收起聊天内容" : "展开聊天内容")
+    }
+}
+
+private struct StatusPill: View {
+    let model: AppModel
+
+    var body: some View {
+        let mood = model.mood
+        HStack(spacing: 5) {
+            if let emoji = mood.emoji { Text(emoji) }
+            Text(mood.caption)
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(.primary.opacity(0.8))
+        .padding(.horizontal, 11)
+        .padding(.vertical, 4)
+        .glassEffect(.regular, in: .capsule)
+        .animation(.snappy, value: mood)
+        .contentTransition(.opacity)
+    }
+}
+
+// MARK: Input
+
+private struct InputCard: View {
+    @Bindable var model: AppModel
+    /// Drawn as a card of its own, on top of the conversation.
+    var boxed: Bool
+    var onClose: () -> Void
+    @FocusState private var focused: Bool
+
+    private var hasText: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var showsStop: Bool { (model.isGenerating || model.tts.isBusy) && !hasText }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("发消息", text: $model.draft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .lineLimit(1...5)
+                .focused($focused)
+                .onSubmit(submit)
+                .onExitCommand(perform: onClose)
+                .frame(minHeight: 20, alignment: .top)
+            HStack(spacing: 12) {
+                Menu {
+                    Button("新会话", systemImage: "square.and.pencil") { model.newSession() }
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 16, weight: .regular))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("更多")
+                Spacer()
+                Button {
+                    // Uses the system's dictation, when it is switched on in System Settings.
+                    focused = true
+                    NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
+                } label: {
+                    Image(systemName: "mic").font(.system(size: 14))
+                }
+                .buttonStyle(.plain)
+                .help("语音输入（需要在系统设置里开启听写）")
+                sendButton
+            }
+            .foregroundStyle(.primary.opacity(0.85))
+        }
+        .padding(.horizontal, 15)
+        .padding(.top, boxed ? 11 : ChatOverlay.overlap + 2)
+        .padding(.bottom, 11)
+        .background {
+            if boxed {
+                RoundedRectangle(cornerRadius: 19, style: .continuous)
+                    .fill(.primary.opacity(0.07))
+                    .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous)
+                        .stroke(.primary.opacity(0.1), lineWidth: 1))
+            }
+        }
+        .padding(boxed ? 9 : 0)
+        .task {
+            // The panel becomes key in the same runloop turn; focus right after it.
+            try? await Task.sleep(for: .milliseconds(60))
+            focused = true
+        }
+        .onChange(of: model.chatExpanded) { focused = true }
+    }
+
+    private var sendButton: some View {
+        Button {
+            if showsStop { model.stop() } else { submit() }
+        } label: {
+            Image(systemName: showsStop ? "stop.fill" : "arrow.up")
+                .font(.system(size: showsStop ? 10 : 14, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(.pink.gradient.opacity(hasText || showsStop ? 1 : 0.4), in: .circle)
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .buttonStyle(.plain)
+        .disabled(!hasText && !showsStop)
+        .animation(.snappy, value: hasText)
+    }
+
+    private func submit() {
+        let text = model.draft
+        guard hasText else { return }
+        model.draft = ""
+        model.send(text)
+        // With the conversation open the answer is read right there; otherwise get out of the way.
+        if !model.chatExpanded { onClose() }
+    }
+}
+
+// MARK: Conversation
+
+private struct Conversation: View {
+    let model: AppModel
+
+    var body: some View {
+        let messages = model.chats.current.messages
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 7) {
+                    if messages.isEmpty {
+                        Text("还没有聊天，说点什么吧")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 50)
+                    }
+                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                        if showsTime(messages, index) {
+                            Text(label(for: message.date))
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .padding(.vertical, 5)
+                        }
+                        Row(model: model, message: message, speak: { model.tts.speak(message.text) })
+                        if let reply = model.streamingReply, reply.questionID == message.id {
+                            Row(model: model,
+                                message: ChatMessage(role: .assistant, text: reply.text,
+                                                     media: reply.media.isEmpty ? nil : reply.media),
+                                typing: reply.text.isEmpty && reply.media.isEmpty)
+                        }
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+            }
+            .contentMargins(.top, overlapGap, for: .scrollContent)
+            .defaultScrollAnchor(.bottom)
+            .scrollIndicators(.hidden)
+            .onChange(of: messages.count) { scroll(proxy) }
+            .onChange(of: model.streamingReply?.text) { scroll(proxy) }
+            .onAppear { scroll(proxy, animated: false) }
+        }
+        .mask {
+            // Messages fade out under the face instead of being cut off.
+            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.12)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+    }
+
+    /// Room for the part of the face and the status pill that sit over the card.
+    private var overlapGap: CGFloat { 50 }
+
+    private func scroll(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("end", anchor: .bottom) }
+            } else {
+                proxy.scrollTo("end", anchor: .bottom)
+            }
+        }
+    }
+
+    private func showsTime(_ messages: [ChatMessage], _ index: Int) -> Bool {
+        index == 0 || messages[index].date.timeIntervalSince(messages[index - 1].date) > 600
+    }
+
+    private func label(for date: Date) -> String {
+        Calendar.current.isDateInToday(date)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+private struct Row: View {
+    let model: AppModel
+    let message: ChatMessage
+    var typing = false
+    var speak: (() -> Void)?
+
+    var body: some View {
+        let mine = message.role == .user
+        HStack {
+            if mine { Spacer(minLength: 36) }
+            Group {
+                if typing {
+                    TypingDots().foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 10)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !message.text.isEmpty {
+                            Text(Markdown.render(message.text))
+                                .font(.system(size: 13))
+                                .foregroundStyle(.primary)
+                                .textSelection(.enabled)
+                        }
+                        if let media = message.media, !media.isEmpty {
+                            MediaStrip(model: model, items: media, side: 120)
+                        }
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 7)
+                }
+            }
+            .background(mine ? AnyShapeStyle(.pink.opacity(0.3)) : AnyShapeStyle(.primary.opacity(0.1)),
+                        in: .rect(cornerRadius: 15, style: .continuous))
+            .contextMenu {
+                Button("复制", systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(message.text, forType: .string)
+                }
+                if !mine, let speak {
+                    Button("朗读", systemImage: "speaker.wave.2", action: speak)
+                }
+            }
+            if !mine { Spacer(minLength: 36) }
+        }
+        .transition(.scale(scale: 0.92, anchor: mine ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
+    }
+}

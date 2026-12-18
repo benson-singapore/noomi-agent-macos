@@ -1,0 +1,623 @@
+import Foundation
+import Observation
+
+struct Bubble: Equatable {
+    var text = ""
+    var toolLine: String?
+    var isStreaming = false
+    var isError = false
+    var approval: ApprovalRequest?
+    var media: [MediaItem] = []
+}
+
+/// One question and the reply to it, from being asked until the reply has been heard.
+private struct Turn {
+    let id = UUID()
+    var sessionID: UUID?
+    var questionID: UUID?
+    var bubble: Bubble
+    /// No more text is coming.
+    var done = false
+}
+
+@Observable
+final class AppModel {
+    let settings = AppSettings()
+    let chats = ChatStore()
+    let avatars = AvatarLibrary()
+    let looks: LookStore
+    let tts: TTSService
+    let proactive = Proactive()
+    /// The last time the user talked to her, poked her or opened the input.
+    private(set) var lastInteraction = Date()
+
+    /// Oldest first: the front one is on screen, the rest are waiting their turn.
+    private var turns: [Turn] = []
+    /// Turns not yet sent to the model. Requests go one at a time so each sees the previous answer.
+    private var waiting: [UUID] = []
+    private var generatingID: UUID?
+    var inputOpen = false {
+        didSet {
+            // Being called on after a long nap starts with a stretch.
+            if inputOpen, idleSeconds >= 300 { show(.acting(.waking)) }
+            // It always opens as a bare input; the conversation is one tap on her face away.
+            if !inputOpen { chatExpanded = false }
+            touch()
+        }
+    }
+    var draft = ""
+    /// The conversation is showing above the input.
+    var chatExpanded = false
+    /// Which input is up: the slim bar from clicking her, or the card with her face from the shortcut.
+    var inputStyle = InputStyle.simple
+    /// The system refused the global shortcut, so something else owns it.
+    var hotKeyConflict = false
+    /// The wardrobe shortcut was refused by the system.
+    var wardrobeKeyConflict = false
+    /// Web panel shortcuts the system refused.
+    var webHotKeyConflicts: Set<UUID> = []
+    /// Opens a web panel page; set by the widget so the settings can offer a preview.
+    @ObservationIgnored var openWebPanel: ((UUID) -> Void)?
+    /// Shows the island for a few seconds while its size is being adjusted.
+    private(set) var islandPreview = false
+    private var previewTask: Task<Void, Never>?
+    var isHoveringBubble = false
+    /// The caption is still paging through a silent reply.
+    var isCaptionRunning = false
+
+    private var toolEmoji: String?
+    private var lastSlot = LookSlot.idle
+    private var slotSeconds = 0
+    private var randomSeconds = 0
+    private var tagging = false
+    private var lastTagTry = Date.distantPast
+    private var act: LookSlot?
+    private var lastAct: LookSlot?
+    private var actSecondsLeft = 0
+    /// The first act comes soon after launch.
+    private var nextAct = 12
+    /// A finished reply earns a little celebration once it has been heard.
+    private var cheerPending = false
+    private var flash: Mood?
+    private var idleSeconds = 0
+    private var bubbleAge = 0.0
+    private var worker: Task<Void, Never>?
+    private var lingered = 0
+    private let noReply = UUID()
+    private var flashTask: Task<Void, Never>?
+    private var ticker: Task<Void, Never>?
+
+    init() {
+        tts = TTSService(settings: settings)
+        looks = LookStore(settings: settings)
+        proactive.attach(self)
+        // The caption moves on the moment the next reply becomes audible.
+        tts.onStart = { [weak self] tag in
+            guard let self, let index = turns.firstIndex(where: { $0.id == tag }), index > 0 else { return }
+            turns.removeFirst(index)
+        }
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                self?.tick()
+            }
+        }
+    }
+
+    private var shown: Turn? {
+        // An approval prompt jumps the line: the request is stuck until it is answered.
+        turns.first { $0.bubble.approval != nil } ?? turns.first
+    }
+
+    var bubble: Bubble? { shown?.bubble }
+    /// Changes whenever the bubble starts over, so the caption does too.
+    var replyID: UUID { shown?.id ?? noReply }
+    var isGenerating: Bool { generatingID != nil || !waiting.isEmpty }
+    /// Replies lined up behind the one on screen.
+    var queuedCount: Int { max(0, turns.count - 1) }
+
+    /// The reply being written right now, for the history window.
+    var streamingReply: (questionID: UUID?, text: String, media: [MediaItem])? {
+        turns.first { $0.id == generatingID }.map { ($0.questionID, $0.bubble.text, $0.bubble.media) }
+    }
+
+    /// Pictures and clips she has sent and that have not been looked at yet; shown as an icon on her.
+    private(set) var mediaBadge: [MediaItem] = []
+    private var mediaBadgeAge = 0
+    /// Opens the viewer window; set by the app.
+    @ObservationIgnored var showMedia: (([MediaItem], Int) -> Void)?
+
+    func openMedia(_ items: [MediaItem], at index: Int = 0) {
+        guard !items.isEmpty else { return }
+        mediaBadge = []
+        showMedia?(items, index)
+    }
+
+    private var downloads: [String: URL] = [:]
+
+    /// Finds the file behind an item: on this Mac, at its web address, or fetched from the server.
+    func resolve(_ item: MediaItem) async -> MediaResolution {
+        if item.isRemote { return URL(string: item.source).map { .ready($0) } ?? .unavailable("地址无效") }
+        let path = NSString(string: item.source).expandingTildeInPath
+        if FileManager.default.isReadableFile(atPath: path) { return .ready(URL(fileURLWithPath: path)) }
+        if let done = downloads[item.source], FileManager.default.fileExists(atPath: done.path) { return .ready(done) }
+        guard let url = MediaStore.remoteURL(forServerPath: item.source, template: settings.prefs.mediaBaseURL)
+        else {
+            return .unavailable("这个文件在服务器上（\(item.source)），Hermes 的聊天接口不会把文件传过来。请在服务器上运行 tools/noomi-media-server.py，再到 设置 → AI 模型 → “媒体文件地址”填入 http://服务器地址:8650/{path}。")
+        }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 60
+        // The same key as the chat, but only ever sent to the chat's host or the media address typed in.
+        let trusted = [settings.prefs.llmBaseURL, settings.prefs.mediaBaseURL]
+            .compactMap { URL(string: $0.replacingOccurrences(of: "{path}", with: ""))?.host }
+        if !settings.llmAPIKey.isEmpty, let host = url.host, trusted.contains(host) {
+            request.setValue("Bearer \(settings.llmAPIKey)", forHTTPHeaderField: "Authorization")
+        }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                return .unavailable("服务器返回 HTTP \(http.statusCode)（\(url.absoluteString)）")
+            }
+            let file = MediaStore.directory.appendingPathComponent(
+                "dl-\(abs(item.source.hashValue))-\(item.name)")
+            try data.write(to: file)
+            downloads[item.source] = file
+            return .ready(file)
+        } catch {
+            return .unavailable("下载失败：\(error.localizedDescription)")
+        }
+    }
+
+    /// What the character looks like right now: today's clip for the mood, or a local outfit.
+    var avatarMedia: (url: URL?, framing: AvatarView.Framing, headers: [String: String], isVideo: Bool?) {
+        let slot = LookSlot(mood: mood)
+        if settings.prefs.outfitID == Outfit.dailyID {
+            let pick = settings.prefs.clipMode == .random ? looks.randomClip() : looks.clip(for: slot)
+            if let pick { return (pick.url, pick.scene.framing, looks.headers(for: pick.url), true) }
+        }
+        return (avatars.mediaURL(avatars.outfit(settings.prefs.outfitID), speaking: mood == .speaking), .init(), [:], nil)
+    }
+
+    var mood: Mood {
+        if let flash { return flash }
+        if tts.isSpeaking { return .speaking }
+        if isGenerating {
+            if let toolEmoji { return .working(toolEmoji) }
+            // With a voice on the way, keep "thinking" until it is actually heard.
+            return streamingReply?.text.isEmpty == false && !tts.isBusy ? .speaking : .thinking
+        }
+        if inputOpen { return .listening }
+        if let act { return .acting(act) }
+        return switch idleSeconds {
+        case ..<25: .calm
+        case ..<100: .daydream
+        case ..<300: .bored
+        default: .sleepy
+        }
+    }
+
+    private var client: LLMClient {
+        LLMClient(prefs: settings.prefs, apiKey: settings.llmAPIKey)
+    }
+
+    // MARK: Conversation
+
+    /// Never interrupts: the new reply lines up behind whatever is still being said.
+    func send(_ raw: String) {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        touch()
+        // Nothing left to hear or read, so the old bubble can go at once.
+        if turns.allSatisfy(\.done), !tts.isBusy, !isCaptionRunning {
+            turns = []
+            tts.clearError()
+        }
+
+        let sessionID = chats.currentID
+        let question = ChatMessage(role: .user, text: text)
+        chats.append(question, to: sessionID)
+        let turn = Turn(sessionID: sessionID, questionID: question.id, bubble: Bubble(isStreaming: true))
+        turns.append(turn)
+        waiting.append(turn.id)
+        if worker == nil {
+            worker = Task { await requestReplies() }
+        }
+    }
+
+    private func requestReplies() async {
+        while !Task.isCancelled, !waiting.isEmpty {
+            generatingID = waiting.removeFirst()
+            await generate()
+            if Task.isCancelled { return }
+            generatingID = nil
+            toolEmoji = nil
+        }
+        worker = nil
+    }
+
+    private func generate() async {
+        guard let id = generatingID, let turn = turns.first(where: { $0.id == id }),
+              let sessionID = turn.sessionID,
+              let session = chats.sessions.first(where: { $0.id == sessionID }),
+              let asked = session.messages.firstIndex(where: { $0.id == turn.questionID })
+        else { return }
+        // Later questions already in the log are not part of this request.
+        let messages = Array(session.messages[...asked])
+        let autoSpeak = settings.prefs.autoSpeak
+        func speak(_ sentence: String) { tts.enqueue(sentence, tag: id) }
+
+        var answer = ""
+        var splitter = SentenceSplitter()
+        do {
+            for try await event in client.stream(messages: messages, persona: settings.prefs.persona,
+                                                 sessionID: session.remoteID) {
+                if Task.isCancelled { return }
+                switch event {
+                case .text(let chunk):
+                    answer += chunk
+                    toolEmoji = nil
+                    let parsed = MediaParser.parse(answer, final: false)
+                    update(id) {
+                        $0.bubble.toolLine = nil
+                        $0.bubble.text = parsed.text
+                        $0.bubble.media = parsed.items
+                    }
+                    if autoSpeak { splitter.feed(chunk).forEach(speak) }
+                case .reasoning:
+                    break
+                case .tool(let label, let emoji):
+                    toolEmoji = label == nil ? nil : emoji
+                    update(id) { $0.bubble.toolLine = label.map { "\(emoji) \($0)" } }
+                case .approval(let approval):
+                    update(id) { $0.bubble.approval = approval }
+                }
+            }
+            if Task.isCancelled { return }
+            if answer.isEmpty { throw ServiceError(message: "模型没有返回内容") }
+            if autoSpeak, let rest = splitter.flush() { speak(rest) }
+            let parsed = MediaParser.parse(answer, final: true)
+            chats.append(ChatMessage(role: .assistant, text: parsed.text, media: parsed.items.isEmpty ? nil : parsed.items),
+                         to: sessionID, after: turn.questionID)
+            complete(id, with: Bubble(text: parsed.text, media: parsed.items))
+            if !parsed.items.isEmpty {
+                mediaBadge = parsed.items
+                mediaBadgeAge = 0
+            }
+            cheerPending = true
+        } catch {
+            if Task.isCancelled { return }
+            if !answer.isEmpty {
+                let parsed = MediaParser.parse(answer, final: true)
+                chats.append(ChatMessage(role: .assistant, text: parsed.text,
+                                         media: parsed.items.isEmpty ? nil : parsed.items),
+                             to: sessionID, after: turn.questionID)
+            }
+            complete(id, with: Bubble(text: describe(error), isError: true))
+            show(.confused)
+        }
+    }
+
+    private func update(_ id: UUID, _ change: (inout Turn) -> Void) {
+        guard let index = turns.firstIndex(where: { $0.id == id }) else { return }
+        change(&turns[index])
+    }
+
+    private func complete(_ id: UUID, with bubble: Bubble) {
+        update(id) {
+            $0.bubble = bubble
+            $0.done = true
+        }
+        bubbleAge = 0
+    }
+
+    private func describe(_ error: Error) -> String {
+        switch (error as? URLError)?.code {
+        case .cannotConnectToHost, .timedOut, .networkConnectionLost:
+            return "连不上 \(settings.prefs.llmBaseURL)。请确认网关在运行、Tailscale/网络已连接。"
+        case .appTransportSecurityRequiresSecureConnection:
+            let target = (error as? URLError)?.failingURL?.absoluteString ?? settings.prefs.llmBaseURL
+            return "系统拦截了这个明文 http 地址（\(target)），请改用 https，或确认地址没有被改动。"
+        default:
+            break
+        }
+        if error.localizedDescription.hasPrefix("HTTP 401") {
+            return "API Key 不对或没填，请到设置 → AI 模型里检查。"
+        }
+        return "出错了：\(error.localizedDescription)"
+    }
+
+    /// Stops speech, the reply being written and everything queued behind it.
+    func stop() {
+        var keep = shown
+        tts.stop()
+        worker?.cancel()
+        worker = nil
+        if let id = generatingID, let turn = turns.first(where: { $0.id == id }),
+           let sessionID = turn.sessionID, !turn.bubble.text.isEmpty {
+            chats.append(ChatMessage(role: .assistant, text: turn.bubble.text,
+                                     media: turn.bubble.media.isEmpty ? nil : turn.bubble.media),
+                         to: sessionID, after: turn.questionID)
+        }
+        generatingID = nil
+        waiting = []
+        toolEmoji = nil
+        // What is on screen stays readable, if it got as far as saying anything.
+        keep?.done = true
+        keep?.bubble.isStreaming = false
+        keep?.bubble.toolLine = nil
+        keep?.bubble.approval = nil
+        turns = keep.map { $0.bubble.text.isEmpty ? [] : [$0] } ?? []
+        bubbleAge = 0
+    }
+
+    func answerApproval(allow: Bool) {
+        guard let turn = shown, let approval = turn.bubble.approval else { return }
+        update(turn.id) { $0.bubble.approval = nil }
+        let client = client
+        Task {
+            do {
+                try await client.respond(to: approval, allow: allow)
+            } catch {
+                update(turn.id) { $0.bubble.toolLine = "⚠️ 授权回复失败：\(error.localizedDescription)" }
+            }
+        }
+    }
+
+    func newSession() {
+        stop()
+        chats.newSession()
+        say("开新话题啦，想聊什么？")
+    }
+
+    func selectSession(_ id: UUID) {
+        guard id != chats.currentID else { return }
+        stop()
+        turns = []
+        chats.currentID = id
+    }
+
+    // MARK: Little performances
+
+    /// A local line that costs no API call.
+    func say(_ text: String, speak: Bool = false) {
+        // Small talk never talks over a reply.
+        guard !isGenerating, !tts.isBusy else { return }
+        turns = [Turn(bubble: Bubble(text: text), done: true)]
+        bubbleAge = 0
+        if speak, settings.prefs.autoSpeak { tts.speak(text) }
+    }
+
+    func poke() {
+        touch()
+        let reactions = [
+            ("😝", "哎呀，别戳啦！"), ("😳", "干嘛突然碰我～"), ("😤", "再戳我就咬你了哦！"),
+            ("🤭", "嘿嘿，想我了吧？"), ("😼", "戳一下收一块钱。"), ("🥺", "轻一点嘛…"),
+        ]
+        let (emoji, line) = reactions.randomElement()!
+        show(.poked(emoji))
+        say(line, speak: true)
+    }
+
+    func dismissBubble() {
+        stop()
+        turns = []
+    }
+
+    func touch() {
+        idleSeconds = 0
+        lastInteraction = Date()
+    }
+
+    /// Something is going on that a proactive card must not talk over.
+    var isOccupied: Bool { isGenerating || tts.isBusy || inputOpen || isCaptionRunning }
+
+    /// Reads a line aloud, the caption above the avatar following the voice. Does nothing mid-conversation.
+    func readAloud(_ text: String) {
+        guard !isGenerating, !tts.isBusy else { return }
+        turns = [Turn(bubble: Bubble(text: text), done: true)]
+        bubbleAge = 0
+        tts.speak(text)
+    }
+
+    /// A one-off question to the model that stays out of the conversation. Nil on failure or timeout.
+    func oneShot(_ prompt: String, timeout: Double = 20, plain: Bool = false) async -> String? {
+        let client = client
+        let persona = plain ? "" : settings.prefs.persona
+        let work = Task { () -> String? in
+            var out = ""
+            do {
+                for try await event in client.stream(messages: [ChatMessage(role: .user, text: prompt)],
+                                                     persona: persona,
+                                                     sessionID: plain ? "noomi-tools" : "noomi-nudge") {
+                    if case .text(let chunk) = event { out += chunk }
+                }
+            } catch {
+                return nil
+            }
+            return Task.isCancelled ? nil : out
+        }
+        let timer = Task {
+            try? await Task.sleep(for: .seconds(timeout))
+            work.cancel()
+        }
+        let result = await work.value
+        timer.cancel()
+        return result
+    }
+
+    // MARK: Clips
+
+    /// Keeps the character from repeating one clip: a situation that ends hands over to the next
+    /// clip made for it, and in random mode a new clip comes up every so often.
+    private func rotateClips() {
+        let slot = LookSlot(mood: mood)
+        if slot != lastSlot {
+            looks.advance(lastSlot)
+            lastSlot = slot
+            slotSeconds = 0
+        } else {
+            slotSeconds += 1
+            // A long wait in one situation changes now and then too.
+            if slotSeconds >= 40 {
+                looks.advance(slot)
+                slotSeconds = 0
+            }
+        }
+        randomSeconds += 1
+        if randomSeconds >= 12 {
+            randomSeconds = 0
+            if settings.prefs.clipMode == .random { looks.rotateRandom() }
+        }
+        if settings.prefs.clipMode == .smart { tagClipsIfNeeded() }
+    }
+
+    /// Asks the model once per look which of its clips suit which situation, going by their names.
+    func tagClipsIfNeeded(force: Bool = false) {
+        guard !tagging, let look = looks.active, let clips = look.clips, clips.count > 1,
+              force || (look.tagged != true && Date().timeIntervalSince(lastTagTry) > 600)
+        else { return }
+        tagging = true
+        lastTagTry = Date()
+        let list = clips.enumerated().map { "\($0.offset): \($0.element.name)" }.joined(separator: "\n")
+        let scenes = LookSlot.allCases.map { "\($0.rawValue): \($0.hint)" }.joined(separator: "\n")
+        let prompt = """
+        你在帮一个桌面小伙伴给动作视频分配使用场景。下面是视频文件名（编号: 文件名）：
+        \(list)
+
+        可用场景：
+        \(scenes)
+
+        一个视频可以用于多个场景，也可以一个都不用；idle 至少要有一个视频。
+        只输出一个 JSON 对象，键是场景名，值是视频编号数组，例如 {"idle":[0,2],"flirt":[1]}。不要解释，不要代码块。
+        """
+        let lookID = look.id
+        Task {
+            defer { tagging = false }
+            guard let reply = await oneShot(prompt, timeout: 90, plain: true),
+                  let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end,
+                  let json = try? JSONSerialization.jsonObject(with: Data(reply[start...end].utf8)) as? [String: Any]
+            else { return }
+            var result: [Int: [LookSlot]] = [:]
+            for (name, value) in json {
+                guard let slot = LookSlot(rawValue: name), let numbers = value as? [Int] else { continue }
+                for number in numbers where clips.indices.contains(number) {
+                    result[clips[number].id, default: []].append(slot)
+                }
+            }
+            guard !result.isEmpty else { return }
+            looks.setScenes(lookID, result)
+        }
+    }
+
+    func previewIsland() {
+        islandPreview = true
+        previewTask?.cancel()
+        previewTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { islandPreview = false }
+        }
+    }
+
+    /// What the island should show for the conversation going on, if anything.
+    var islandLive: IslandLive? {
+        if islandPreview { return .speaking }
+        guard settings.prefs.islandLive else { return nil }
+        switch flash {
+        case .happy: return .cheer
+        case .poked(let emoji): return .poked(emoji)
+        case .confused: return .confused
+        default: break
+        }
+        if tts.isSpeaking { return .speaking }
+        if isGenerating {
+            if let toolEmoji { return .working(toolEmoji) }
+            return streamingReply?.text.isEmpty == false && !tts.isBusy ? .speaking : .thinking
+        }
+        return nil
+    }
+
+    private func show(_ mood: Mood) {
+        flash = mood
+        flashTask?.cancel()
+        // Celebrations and stretches get one full clip.
+        let length: Double = switch mood {
+        case .happy, .poked, .acting: 5
+        default: 2.5
+        }
+        flashTask = Task {
+            try? await Task.sleep(for: .seconds(length))
+            if !Task.isCancelled { flash = nil }
+        }
+    }
+
+    private func tick() {
+        let busy = isGenerating || tts.isSpeaking || inputOpen
+        idleSeconds = busy ? 0 : idleSeconds + 1
+        rotateClips()
+        if !mediaBadge.isEmpty {
+            mediaBadgeAge += 1
+            if mediaBadgeAge > 1800 { mediaBadge = [] }
+        }
+
+        if cheerPending, !isGenerating, !tts.isBusy {
+            cheerPending = false
+            show(.happy)
+        }
+        perform(resting: !busy && !tts.isBusy && flash == nil)
+
+        let idle = !tts.isBusy && !isCaptionRunning && !isHoveringBubble
+        // A reply that was silent, or has been heard, makes way for the one queued behind it.
+        if turns.count > 1, turns[0].done, idle {
+            lingered += 1
+            if lingered >= 2 {
+                turns.removeFirst()
+                lingered = 0
+                bubbleAge = 0
+            }
+        } else {
+            lingered = 0
+        }
+
+        if turns.count == 1, turns[0].done, idle, !inputOpen {
+            bubbleAge += 1
+            if bubbleAge >= settings.prefs.bubbleSeconds { turns = [] }
+        }
+
+        proactive.tick()
+    }
+
+    /// Called every second: starts and ends idle acts.
+    private func perform(resting: Bool) {
+        let interval = Int(settings.prefs.actionInterval)
+        guard resting, settings.prefs.idleActions else {
+            // Anything real takes over at once.
+            act = nil
+            nextAct = max(nextAct, interval / 2)
+            return
+        }
+        if act != nil {
+            actSecondsLeft -= 1
+            if actSecondsLeft <= 0 {
+                act = nil
+                nextAct = Int.random(in: interval * 7 / 10...interval * 13 / 10)
+            }
+            return
+        }
+        nextAct -= 1
+        if nextAct <= 0 {
+            let slot = IdleShow.next(hour: Calendar.current.component(.hour, from: Date()), after: lastAct)
+            act = slot
+            lastAct = slot
+            actSecondsLeft = IdleShow.seconds(slot)
+        }
+    }
+}
+
+
+/// What the conversation looks like from the island.
+enum IslandLive: Equatable {
+    case thinking, working(String), speaking, cheer, poked(String), confused
+}
+
+
+enum InputStyle { case simple, rich }

@@ -1,0 +1,203 @@
+import Foundation
+import Observation
+
+enum WidgetStyle: String, Codable, CaseIterable, Identifiable {
+    case capsule, circle
+    var id: String { rawValue }
+    var title: String { self == .capsule ? "深色胶囊" : "白底圆形" }
+}
+
+enum LLMKind: String, Codable, CaseIterable, Identifiable {
+    case hermes, openAI
+    var id: String { rawValue }
+    var title: String { self == .hermes ? "Hermes API" : "OpenAI 兼容接口" }
+}
+
+enum TTSKind: String, Codable, CaseIterable, Identifiable {
+    case system, openAI, voiceAPI
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .system: "系统语音"
+        case .openAI: "OpenAI 兼容 /v1/audio/speech"
+        case .voiceAPI: "本地语音 API"
+        }
+    }
+}
+
+enum ClipMode: String, Codable, CaseIterable, Identifiable {
+    case smart, random
+    var id: Self { self }
+    var title: String { self == .smart ? "按场景（AI 匹配）" : "随机播放" }
+}
+
+struct Preferences: Codable {
+    var name = "Noomi"
+    var style = WidgetStyle.capsule
+    var scale = 1.0
+    var glassTint = 0.65
+    var showMoodBadge = true
+    /// Noomi comes to find you from the top of the screen when you have not talked for a while.
+    var proactive = true
+    /// Minutes without any conversation before she shows up.
+    var proactiveMinutes = 45.0
+    var quietFrom = 23
+    var quietTo = 8
+    var proactiveOff: [String] = []
+    var proactiveUseLLM = true
+    /// The top-of-screen island also follows the conversation.
+    var islandLive = true
+    /// Added to the island's natural width and height, in points, to line it up with the camera housing.
+    var islandExtraWidth = 0.0
+    var islandExtraHeight = 8.0
+    var idleActions = true
+    /// Average seconds between two idle acts.
+    var actionInterval = 45.0
+    var alwaysOnTop = true
+    var globalHotKey = true
+    /// Carbon key code and modifier mask; ⌃Space unless changed.
+    var hotKeyCode = 49
+    var hotKeyModifiers = 4096
+    var hotKeyLabel = "⌃Space"
+    /// Sizes of the shortcut's card, remembered after dragging its edges.
+    var richWidth = 300.0
+    /// Follows `richWidth` until the open conversation has been resized once.
+    var richExpandedWidth: Double?
+    var richExpandedHeight = 500.0
+    var bubbleSeconds = 12.0
+    /// Opens the quick wardrobe card; ⌃⌥W unless changed.
+    var wardrobeHotKey = true
+    var wardrobeKeyCode = 13
+    var wardrobeKeyModifiers = 6144
+    var wardrobeKeyLabel = "⌃⌥W"
+
+    var llmKind = LLMKind.hermes
+    var llmBaseURL = "http://127.0.0.1:8642"
+    /// Where files that exist only on the server can be fetched; `{path}` stands for the file's path.
+    var mediaBaseURL = ""
+    /// How a look's videos are chosen: by situation (sorted by the model) or at random.
+    var clipMode = ClipMode.smart
+    var llmProvider = ""
+    var llmModel = ""
+    var persona = "你是 Noomi，住在用户桌面右下角的小伙伴。性格活泼、俏皮，喜欢陪用户聊天打闹。回复要口语化、简短自然，像朋友说话，少用列表和 Markdown。"
+
+    var autoSpeak = true
+    var ttsKind = TTSKind.system
+    var systemVoice = ""
+    var speechRate = 1.0
+    var openAITTSURL = "http://127.0.0.1:61610/v1"
+    var openAITTSModel = "tts-1"
+    var openAITTSVoice = "zh_female_wenroutaozi_uranus_bigtts"
+    var voiceAPIURL = "http://127.0.0.1:8800"
+    var voiceAPISpeaker = "zh_female_wenroutaozi_uranus_bigtts"
+
+    var outfitID = Outfit.dailyID
+    var looksURL = "https://tg-api.benson.in.net/api/v1/accounts/2/channels/5854111202/messages?topic_id=22"
+}
+
+@Observable
+final class AppSettings {
+    private static let key = "preferences"
+
+    var prefs: Preferences {
+        didSet { save() }
+    }
+
+    var llmAPIKey: String {
+        didSet { KeychainStore.set(llmAPIKey, account: "llm") }
+    }
+
+    var ttsAPIKey: String {
+        didSet { KeychainStore.set(ttsAPIKey, account: "tts") }
+    }
+
+    var looksAPIKey: String {
+        didSet { KeychainStore.set(looksAPIKey, account: "looks") }
+    }
+
+    /// The pages for the web panel. They live in the Keychain as a whole, because
+    /// the addresses may carry access tokens.
+    var webPanels: [WebPanelEntry] {
+        didSet { scheduleWebPanelSave() }
+    }
+
+    private var webSaveTask: Task<Void, Never>?
+
+    init() {
+        prefs = Self.load()
+        webPanels = Self.loadWebPanels()
+        llmAPIKey = KeychainStore.get(account: "llm")
+        ttsAPIKey = KeychainStore.get(account: "tts")
+        looksAPIKey = KeychainStore.get(account: "looks")
+        importLooksKey()
+        importWebPanelSeed()
+    }
+
+    private static func loadWebPanels() -> [WebPanelEntry] {
+        let json = KeychainStore.get(account: "webpanels")
+        return (try? JSONDecoder().decode([WebPanelEntry].self, from: Data(json.utf8))) ?? []
+    }
+
+    /// Writes shortly after the last change, so dragging a slider does not hammer the Keychain.
+    private func scheduleWebPanelSave() {
+        webSaveTask?.cancel()
+        webSaveTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard let self, !Task.isCancelled else { return }
+            saveWebPanels()
+        }
+    }
+
+    func saveWebPanels() {
+        webSaveTask?.cancel()
+        let json = (try? JSONEncoder().encode(webPanels)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        KeychainStore.set(webPanels.isEmpty ? "" : json, account: "webpanels")
+    }
+
+    /// `defaults write <bundle id> webPanelsSeed '<json array>'` adds pages once, without typing them in;
+    /// they move to the Keychain and are erased from the preferences.
+    private func importWebPanelSeed() {
+        guard let seed = UserDefaults.standard.string(forKey: "webPanelsSeed") else { return }
+        UserDefaults.standard.removeObject(forKey: "webPanelsSeed")
+        guard let added = try? JSONDecoder().decode([WebPanelEntry].self, from: Data(seed.utf8)) else { return }
+        for entry in added where !webPanels.contains(where: { $0.url == entry.url }) { webPanels.append(entry) }
+        saveWebPanels()
+    }
+
+    /// `defaults write <bundle id> looksAPIKeySeed <key>` hands the key over once;
+    /// it moves to the Keychain and is erased from the preferences.
+    private func importLooksKey() {
+        guard let seed = UserDefaults.standard.string(forKey: "looksAPIKeySeed") else { return }
+        UserDefaults.standard.removeObject(forKey: "looksAPIKeySeed")
+        looksAPIKey = seed
+        KeychainStore.set(seed, account: "looks")
+        prefs.outfitID = Outfit.dailyID
+        save()
+    }
+
+    /// Saved values are layered over the defaults so that adding a field
+    /// in a later version does not wipe the user's settings.
+    private static func load() -> Preferences {
+        let defaults = Preferences()
+        guard let saved = UserDefaults.standard.data(forKey: key),
+              let base = try? JSONEncoder().encode(defaults),
+              var merged = (try? JSONSerialization.jsonObject(with: base)) as? [String: Any],
+              let stored = (try? JSONSerialization.jsonObject(with: saved)) as? [String: Any]
+        else { return defaults }
+        merged.merge(stored) { _, new in new }
+        guard let data = try? JSONSerialization.data(withJSONObject: merged),
+              let prefs = try? JSONDecoder().decode(Preferences.self, from: data)
+        else { return defaults }
+        return prefs
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(prefs) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        }
+    }
+
+    func setScale(_ value: Double) {
+        prefs.scale = min(2.4, max(0.6, (value * 10).rounded() / 10))
+    }
+}

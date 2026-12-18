@@ -9,9 +9,15 @@ import SwiftUI
 
 @main
 struct NoomiApp: App {
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+
     var body: some Scene {
-        WindowGroup {
-            ContentView()
-        }
+        Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button("设置…") { delegate.windows.showSettings() }
+                        .keyboardShortcut(",")
+                }
+            }
     }
 }

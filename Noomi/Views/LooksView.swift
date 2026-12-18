@@ -1,0 +1,168 @@
+import SwiftUI
+
+/// The round portrait used for every character in the wardrobe.
+struct AvatarCard<Picture: View>: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @ViewBuilder let picture: Picture
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                picture
+                    .frame(width: 96, height: 96)
+                    .background(.white)
+                    .clipShape(.circle)
+                    .overlay { Circle().strokeBorder(.quaternary, lineWidth: 1) }
+                    .overlay { Circle().stroke(selected ? Color.pink : .clear, lineWidth: 3).padding(-4) }
+                Text(title)
+                    .font(.callout)
+                    .foregroundStyle(selected ? Color.pink : .primary)
+                    .lineLimit(1)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct LookCard: View {
+    let store: LookStore
+    let look: Look
+    let selected: Bool
+    let pick: () -> Void
+    let showVideos: () -> Void
+    @State private var image: NSImage?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            portrait
+            Button("查看视频", systemImage: "play.circle", action: showVideos)
+                .controlSize(.small)
+        }
+    }
+
+    private var portrait: some View {
+        AvatarCard(title: look.id == store.looks.first?.id ? "\(look.title) · 最新" : look.title,
+                   selected: selected, action: pick) {
+            Color.white
+                .overlay {
+                    if let image {
+                        Image(nsImage: image).resizable().scaledToFill()
+                    }
+                }
+                .overlay {
+                    if store.downloadingID == look.id {
+                        ProgressView().controlSize(.small).padding(8).background(.regularMaterial, in: .circle)
+                    }
+                }
+        }
+        .help(look.summary)
+        .task(id: look) {
+            if let data = await store.picture(look) { image = Portrait.crop(data) }
+        }
+    }
+}
+
+/// Every clip of one look, playing side by side.
+struct LookVideos: View {
+    let store: LookStore
+    let look: Look
+    let use: () -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var clips: [LookClip] = []
+    @State private var loading = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("\(look.title)的形象视频").font(.headline)
+            Text(look.summary)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+            ScrollView {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(160), spacing: 14), count: 3), spacing: 14) {
+                ForEach(clips) { clip in
+                    VStack(spacing: 6) {
+                        AvatarView(url: clip.url, headers: store.headers(for: clip.url), isVideo: true)
+                            .frame(width: 160, height: 160)
+                            .background(.white)
+                            .clipShape(.rect(cornerRadius: 14))
+                            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary) }
+                        Text(clip.video.label).font(.caption).lineLimit(1)
+                        Text(clip.video.slots.map(\.title).joined(separator: " · "))
+                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+            .frame(width: 508)
+            .frame(minHeight: 374, alignment: .top)
+            }
+            .frame(maxHeight: 460)
+            .overlay {
+                if loading {
+                    ProgressView("正在下载视频…")
+                }
+            }
+            HStack {
+                Spacer()
+                Button("用这套形象") {
+                    use()
+                    dismiss()
+                }
+                Button("完成") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 548)
+        .task {
+            clips = store.clips(look)
+            loading = false
+        }
+    }
+}
+
+/// Cuts head and shoulders out of a full-length picture on a white background.
+enum Portrait {
+    static func crop(_ data: Data) -> NSImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 900,
+              ] as CFDictionary)
+        else { return nil }
+        let figure = bounds(of: image)
+        let width = CGFloat(image.width), height = CGFloat(image.height)
+        // A standing figure is cut at the waist; a picture already close up stays as it is.
+        let side = min(min(width, height), max(figure.width * 1.1, figure.height * 0.36))
+        let x = min(max(0, figure.midX - side / 2), width - side)
+        let y = min(max(0, figure.minY - side * 0.04), height - side)
+        let square = image.cropping(to: CGRect(x: x, y: y, width: side, height: side)) ?? image
+        return NSImage(cgImage: square, size: NSSize(width: square.width, height: square.height))
+    }
+
+    /// Box around everything that is not near-white, in pixels from the top left.
+    private static func bounds(of image: CGImage) -> CGRect {
+        let full = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+        let size = 100
+        var pixels = [UInt8](repeating: 255, count: size * size)
+        let drawn = pixels.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: size, height: size,
+                                          bitsPerComponent: 8, bytesPerRow: size,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+            return true
+        }
+        let marked = (0..<size * size).filter { pixels[$0] < 235 }
+        guard drawn, !marked.isEmpty else { return full }
+        let columns = marked.map { $0 % size }, rows = marked.map { $0 / size }
+        let sx = full.width / CGFloat(size), sy = full.height / CGFloat(size)
+        return CGRect(x: CGFloat(columns.min()!) * sx, y: CGFloat(rows.min()!) * sy,
+                      width: CGFloat(columns.max()! - columns.min()! + 1) * sx,
+                      height: CGFloat(rows.max()! - rows.min()! + 1) * sy)
+    }
+}

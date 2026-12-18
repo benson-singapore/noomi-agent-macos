@@ -86,7 +86,22 @@ struct LLMClient {
 
     private func run(messages: [ChatMessage], persona: String, sessionID: String,
                      into continuation: AsyncThrowingStream<LLMEvent, Error>.Continuation) async throws {
-        var wire = messages.suffix(40).map { ["role": $0.role.rawValue, "content": $0.text] }
+        // Pictures go along only with the newest question; earlier ones are in the server's session.
+        let recent = Array(messages.suffix(40))
+        var wire: [[String: Any]] = recent.enumerated().map { offset, message in
+            let pictures = (message.media ?? []).filter { $0.kind == .image }
+            if message.role == .user, offset == recent.count - 1, !pictures.isEmpty {
+                var content: [[String: Any]] = [["type": "text", "text": message.text.isEmpty ? "请看这张图片。" : message.text]]
+                for picture in pictures {
+                    if let url = Attachments.dataURL(picture) {
+                        content.append(["type": "image_url", "image_url": ["url": url]])
+                    }
+                }
+                return ["role": message.role.rawValue, "content": content]
+            }
+            let text = message.text.isEmpty && message.role == .user && !pictures.isEmpty ? "（发了一张图片）" : message.text
+            return ["role": message.role.rawValue, "content": text]
+        }
         if !persona.isEmpty { wire.insert(["role": "system", "content": persona], at: 0) }
         var body: [String: Any] = ["messages": wire, "stream": true]
         if !model.isEmpty { body["model"] = model }

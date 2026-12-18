@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import UniformTypeIdentifiers
 import Observation
 
 struct Bubble: Equatable {
@@ -46,6 +48,8 @@ final class AppModel {
         }
     }
     var draft = ""
+    /// Pictures waiting to go out with the next message.
+    private(set) var attachments: [MediaItem] = []
     /// The conversation is showing above the input.
     var chatExpanded = false
     /// Which input is up: the slim bar from clicking her, or the card with her face from the shortcut.
@@ -205,7 +209,9 @@ final class AppModel {
     /// Never interrupts: the new reply lines up behind whatever is still being said.
     func send(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let pictures = attachments
+        guard !text.isEmpty || !pictures.isEmpty else { return }
+        attachments = []
         touch()
         // Nothing left to hear or read, so the old bubble can go at once.
         if turns.allSatisfy(\.done), !tts.isBusy, !isCaptionRunning {
@@ -214,7 +220,7 @@ final class AppModel {
         }
 
         let sessionID = chats.currentID
-        let question = ChatMessage(role: .user, text: text)
+        let question = ChatMessage(role: .user, text: text, media: pictures.isEmpty ? nil : pictures)
         chats.append(question, to: sessionID)
         let turn = Turn(sessionID: sessionID, questionID: question.id, bubble: Bubble(isStreaming: true))
         turns.append(turn)
@@ -385,6 +391,44 @@ final class AppModel {
         turns = [Turn(bubble: Bubble(text: text), done: true)]
         bubbleAge = 0
         if speak, settings.prefs.autoSpeak { tts.speak(text) }
+    }
+
+    // MARK: Pictures in a message
+
+    var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
+
+    /// Adds what is on the pasteboard if it holds pictures; false means it was ordinary text.
+    @discardableResult
+    func attachFromPasteboard(_ pasteboard: NSPasteboard = .general) -> Bool {
+        guard Attachments.hasImage(pasteboard) else { return false }
+        add(Attachments.items(from: pasteboard))
+        return true
+    }
+
+    func attach(fileURLs: [URL]) {
+        add(fileURLs.compactMap(Attachments.store(fileURL:)))
+    }
+
+    func attach(data: Data) {
+        if let item = Attachments.store(data: data) { add([item]) }
+    }
+
+    private func add(_ items: [MediaItem]) {
+        guard !items.isEmpty else { return }
+        attachments = Array((attachments + items).prefix(Attachments.limit))
+    }
+
+    func removeAttachment(_ id: UUID) {
+        attachments.removeAll { $0.id == id }
+    }
+
+    func pickImages() {
+        let panel = NSOpenPanel()
+        panel.title = "选择图片"
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        attach(fileURLs: panel.urls)
     }
 
     func poke() {

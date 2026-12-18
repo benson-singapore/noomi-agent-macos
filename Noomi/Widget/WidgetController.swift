@@ -106,6 +106,7 @@ final class WidgetController: NSObject {
         avatarPanel.contentView = host
 
         chatPanel.allowsKey = true
+        chatPanel.onPaste = { [model] in model.attachFromPasteboard() }
         let chat = NSHostingView(rootView: ChatOverlayContainer(model: model, layout: layout, onClose: { [weak self] in
             self?.closeInput()
         }, onHistory: { [weak self] in
@@ -169,7 +170,8 @@ final class WidgetController: NSObject {
         let padding = ChatOverlay.padding
         let width = (panelExpanded ? expandedCardWidth : cardWidth) + 2 * padding
         let screen = (NSScreen.screens.first { $0.frame.contains(richAnchor) } ?? NSScreen.main)?.visibleFrame ?? .zero
-        let wanted = (panelExpanded ? expandedCardHeight : ChatOverlay.collapsedHeight) + 2 * padding
+        let pictures: CGFloat = model.attachments.isEmpty ? 0 : ChatOverlay.attachmentRow
+        let wanted = (panelExpanded ? expandedCardHeight : ChatOverlay.collapsedHeight + pictures) + 2 * padding
         let inset: CGFloat = 6
         var y = max(richAnchor.y, screen.minY - padding + inset)
         let height = min(wanted, max(240, screen.maxY - y))
@@ -308,6 +310,8 @@ final class WidgetController: NSObject {
             syncExpansion()
             _ = prefs.scale
             _ = model.inputStyle
+            // The card makes room for the pictures waiting to be sent.
+            _ = model.attachments.isEmpty
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.observe()

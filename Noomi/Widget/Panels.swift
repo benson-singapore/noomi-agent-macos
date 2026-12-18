@@ -4,6 +4,8 @@ import SwiftUI
 /// Borderless, transparent panel that floats without stealing app focus.
 class FloatingPanel: NSPanel {
     var allowsKey = false
+    /// Called for ⌘V; return true when the pasteboard was taken (a picture) and the field should not see it.
+    var onPaste: (() -> Bool)?
     override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
 
@@ -21,8 +23,11 @@ class FloatingPanel: NSPanel {
 
     // The app is rarely "active", so make sure editing shortcuts still reach the field.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let commandOnly = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
+        // Before the text field gets it: a picture is not something it can paste.
+        if commandOnly, event.charactersIgnoringModifiers == "v", onPaste?() == true { return true }
         if super.performKeyEquivalent(with: event) { return true }
-        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command else { return false }
+        guard commandOnly else { return false }
         let actions: [String: Selector] = [
             "x": #selector(NSText.cut(_:)), "c": #selector(NSText.copy(_:)),
             "v": #selector(NSText.paste(_:)), "a": #selector(NSText.selectAll(_:)),

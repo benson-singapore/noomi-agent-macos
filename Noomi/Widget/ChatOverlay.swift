@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import SwiftUI
 
 /// Both inputs. Clicking her opens the slim bar beside her; the shortcut opens a card with her face
@@ -16,6 +17,8 @@ struct ChatOverlay: View {
     /// How far the face dips into the card.
     static let overlap: CGFloat = 28
     static let collapsedHeight: CGFloat = 220
+    /// Height of the row of pictures waiting to be sent.
+    static let attachmentRow: CGFloat = 64
     static let expandedHeight: CGFloat = 500
     static func width(scale: CGFloat) -> CGFloat { min(420, max(250, 300 * scale)) }
     /// Roughly how tall the folded card is, to centre it on the pointer.
@@ -62,6 +65,8 @@ private struct InputBar: View {
     private var scale: CGFloat { model.settings.prefs.scale }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            AttachmentStrip(model: model)
         HStack(alignment: .bottom, spacing: 8) {
             TextField("和 \(model.settings.prefs.name) 说点什么…", text: $model.draft, axis: .vertical)
                 .textFieldStyle(.plain)
@@ -83,12 +88,14 @@ private struct InputBar: View {
             }
             .buttonStyle(.plain)
         }
+        }
         .padding(.leading, 16)
         .padding(.trailing, 7)
         .padding(.vertical, 6)
         .frame(width: ChatOverlay.barWidth(scale: scale))
         .frame(minHeight: ChatOverlay.barHeight(scale: scale))
         .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .modifier(ImageDrop(model: model))
         .task {
             // The panel becomes key in the same runloop turn; focus right after it.
             try? await Task.sleep(for: .milliseconds(60))
@@ -102,7 +109,7 @@ private struct InputBar: View {
 
     private func submit() {
         let text = model.draft
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard model.canSend else { return }
         model.draft = ""
         model.send(text)
         onClose()
@@ -301,11 +308,12 @@ private struct InputCard: View {
     var onClose: () -> Void
     @FocusState private var focused: Bool
 
-    private var hasText: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var hasText: Bool { model.canSend }
     private var showsStop: Bool { (model.isGenerating || model.tts.isBusy) && !hasText }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            AttachmentStrip(model: model)
             TextField("发消息", text: $model.draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
@@ -316,6 +324,7 @@ private struct InputCard: View {
                 .frame(minHeight: 20, alignment: .top)
             HStack(spacing: 12) {
                 Menu {
+                    Button("添加图片…", systemImage: "photo") { model.pickImages() }
                     Button("新会话", systemImage: "square.and.pencil") { model.newSession() }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 16, weight: .regular))
@@ -356,6 +365,7 @@ private struct InputCard: View {
             focused = true
         }
         .onChange(of: model.chatExpanded) { focused = true }
+        .modifier(ImageDrop(model: model))
     }
 
     private var sendButton: some View {
@@ -501,5 +511,98 @@ private struct Row: View {
             if !mine { Spacer(minLength: 36) }
         }
         .transition(.scale(scale: 0.92, anchor: mine ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
+    }
+}
+
+// MARK: Pictures in the input
+
+/// Small previews of the pictures that will go with the message, each with a button to take it back.
+private struct AttachmentStrip: View {
+    let model: AppModel
+
+    var body: some View {
+        if !model.attachments.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(model.attachments) { item in
+                    AttachmentThumb(item: item) { model.removeAttachment(item.id) }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 2)
+            .transition(.scale(scale: 0.8, anchor: .bottomLeading).combined(with: .opacity))
+        }
+    }
+}
+
+private struct AttachmentThumb: View {
+    let item: MediaItem
+    var onRemove: () -> Void
+    @State private var image: NSImage?
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(.black.opacity(0.2))
+            .frame(width: 54, height: 54)
+            .overlay {
+                if let image { Image(nsImage: image).resizable().scaledToFill() }
+            }
+            .clipShape(.rect(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.white.opacity(0.5), lineWidth: 1))
+            .overlay(alignment: .topTrailing) {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .heavy))
+                        .foregroundStyle(.white)
+                        .frame(width: 17, height: 17)
+                        .background(.black.opacity(0.7), in: .circle)
+                        .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.plain)
+                .offset(x: 6, y: -6)
+                .help("移除这张图片")
+            }
+            .padding(.top, 6)
+            .padding(.trailing, 4)
+            .task { image = NSImage(contentsOfFile: item.source) }
+    }
+}
+
+/// Pictures dragged onto the input join the message.
+private struct ImageDrop: ViewModifier {
+    let model: AppModel
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if targeted {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .strokeBorder(Color.pink, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                        .background(Color.pink.opacity(0.08), in: .rect(cornerRadius: 20, style: .continuous))
+                        .overlay { Label("松手添加图片", systemImage: "photo.badge.plus").font(.callout).foregroundStyle(.pink) }
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(.snappy(duration: 0.15), value: targeted)
+            .onDrop(of: [.fileURL, .image], isTargeted: $targeted) { providers in
+                var taken = false
+                for provider in providers {
+                    if provider.hasItemConformingToTypeIdentifier("public.file-url") {
+                        taken = true
+                        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                            guard let url else { return }
+                            Task { @MainActor in model.attach(fileURLs: [url]) }
+                        }
+                    } else if provider.hasItemConformingToTypeIdentifier("public.image") {
+                        taken = true
+                        provider.loadDataRepresentation(forTypeIdentifier: "public.image") { data, _ in
+                            guard let data else { return }
+                            Task { @MainActor in model.attach(data: data) }
+                        }
+                    }
+                }
+                return taken
+            }
     }
 }

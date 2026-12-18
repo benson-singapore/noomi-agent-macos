@@ -57,6 +57,12 @@ final class AppModel {
     var inputStyle = InputStyle.simple
     /// The system refused the global shortcut, so something else owns it.
     var hotKeyConflict = false
+    /// She is on a screen showing a full-screen app and has been asked to stay off those.
+    var coveredByFullScreen = false
+    /// The same for the screen with the camera housing, where the island is.
+    var islandCovered = false
+    /// The shortcut for showing over full-screen apps was refused by the system.
+    var fullScreenKeyConflict = false
     /// The wardrobe shortcut was refused by the system.
     var wardrobeKeyConflict = false
     /// Web panel shortcuts the system refused.
@@ -413,6 +419,13 @@ final class AppModel {
     /// Puts a line of hers into the conversation, together with a fact the model should know afterwards.
     func noteForModel(_ line: String, note: String) {
         chats.append(ChatMessage(role: .assistant, text: line, note: note), to: chats.currentID)
+    }
+
+    /// Flips between showing over full-screen apps and staying on the desktop, and says which it is.
+    func toggleFullScreenVisible() {
+        settings.prefs.fullScreenVisible.toggle()
+        let on = settings.prefs.fullScreenVisible
+        say(on ? "好～全屏的应用上我也会陪着你。" : "知道啦，全屏的时候我先躲起来，回到桌面再找你。")
     }
 
     // MARK: Pictures in a message

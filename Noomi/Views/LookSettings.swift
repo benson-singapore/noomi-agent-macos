@@ -57,6 +57,26 @@ struct LookSettings: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                Toggle("在全屏应用上也显示", isOn: $settings.prefs.fullScreenVisible)
+                Toggle("快捷键切换（全屏时显示 / 隐藏）", isOn: $settings.prefs.fullScreenHotKey)
+                if settings.prefs.fullScreenHotKey {
+                    LabeledContent("快捷键") {
+                        HStack {
+                            ShortcutRecorder(code: $settings.prefs.fullScreenKeyCode, modifiers: $settings.prefs.fullScreenKeyModifiers,
+                                             label: $settings.prefs.fullScreenKeyLabel)
+                            Button("恢复默认") {
+                                settings.prefs.fullScreenKeyCode = 4
+                                settings.prefs.fullScreenKeyModifiers = 4096
+                                settings.prefs.fullScreenKeyLabel = "⌃H"
+                            }
+                        }
+                    }
+                    if model.fullScreenKeyConflict {
+                        Text("这个组合已被别的程序占用，请换一个。").foregroundStyle(.red).font(.footnote)
+                    }
+                }
+                Text("关掉“在全屏应用上也显示”后，只有在桌面和普通窗口里能看到她、灵动岛和各种面板，切到全屏的应用就看不到了；再按一次快捷键恢复。注意 ⌃H 同时是终端和很多文本框里的“向前删除”，被占用后这些地方按 ⌃H 不再删除字符，需要的话请换成别的组合。")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Toggle("开机自动启动", isOn: Binding(get: { launchAtLogin }, set: setLaunchAtLogin))
                 if !loginError.isEmpty { Text(loginError).foregroundStyle(.red) }
             }

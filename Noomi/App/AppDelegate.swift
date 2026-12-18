@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hotKeys = HotKeys()
     private var openToken: UInt32 = 0
     private var wardrobeToken: UInt32 = 0
+    private var fullScreenToken: UInt32 = 0
     /// One key per web page that has a shortcut.
     private var webKeys: [UUID: (token: UInt32, code: Int, modifiers: Int)] = [:]
 
@@ -37,9 +38,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wardrobeToken = hotKeys.add(keyCode: prefs.wardrobeKeyCode, modifiers: prefs.wardrobeKeyModifiers) { [weak widget] in
             widget?.toggleWardrobe()
         }
+        fullScreenToken = hotKeys.add(keyCode: prefs.fullScreenKeyCode, modifiers: prefs.fullScreenKeyModifiers) { [model] in
+            model.toggleFullScreenVisible()
+        }
         observeHotKey()
+        observeFullScreenKey()
         observeWardrobeKey()
         observeWebKeys()
+    }
+
+    private func observeFullScreenKey() {
+        withObservationTracking {
+            let prefs = model.settings.prefs
+            hotKeys.rebind(fullScreenToken, keyCode: prefs.fullScreenKeyCode, modifiers: prefs.fullScreenKeyModifiers)
+            let ok = hotKeys.setEnabled(prefs.fullScreenHotKey, [fullScreenToken])
+            DispatchQueue.main.async { [model] in
+                if model.fullScreenKeyConflict == ok { model.fullScreenKeyConflict = !ok }
+            }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeFullScreenKey() }
+        }
     }
 
     private func observeWardrobeKey() {

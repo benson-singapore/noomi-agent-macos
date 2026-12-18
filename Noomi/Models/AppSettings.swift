@@ -65,6 +65,13 @@ struct Preferences: Codable {
     var richExpandedWidth: Double?
     var richExpandedHeight = 500.0
     var bubbleSeconds = 12.0
+    /// Shown over apps that are full screen too; off, only on the desktop and ordinary windows.
+    var fullScreenVisible = true
+    /// Switches the above; ⌃H unless changed.
+    var fullScreenHotKey = true
+    var fullScreenKeyCode = 4
+    var fullScreenKeyModifiers = 4096
+    var fullScreenKeyLabel = "⌃H"
     /// Pomodoro clock, in minutes.
     var pomodoroFocus = 25.0
     var pomodoroShort = 5.0

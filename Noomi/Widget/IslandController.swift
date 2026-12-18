@@ -27,7 +27,8 @@ final class IslandController: NSObject {
         self.openInput = openInput
         super.init()
         panel.level = .statusBar
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.extraBehavior = [.ignoresCycle]
+        panel.refreshBehavior()
         let host = FirstMouseHostingView(rootView: IslandView(model: model, state: state) { [weak self] in
             self?.openInput()
         })
@@ -96,6 +97,7 @@ final class IslandController: NSObject {
         withObservationTracking {
             let live = model.islandLive
             let nudge = model.proactive.current
+            panel.covered = model.islandCovered
             let clock = showsClock
             applyHeight()
             followLive(live)

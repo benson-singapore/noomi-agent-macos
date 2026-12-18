@@ -18,7 +18,25 @@ class FloatingPanel: NSPanel {
         hasShadow = false
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        refreshBehavior()
+    }
+
+    /// Added to the usual behaviour by panels that need more.
+    var extraBehavior: NSWindow.CollectionBehavior = []
+
+    func refreshBehavior() {
+        let base: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        collectionBehavior = base.union(extraBehavior)
+    }
+
+    /// Hidden but still in place: see-through and letting clicks pass. Panels like this show up in
+    /// full-screen Spaces whatever their behaviour says, so they have to be made invisible instead.
+    var covered = false {
+        didSet {
+            guard oldValue != covered else { return }
+            alphaValue = covered ? 0 : 1
+            ignoresMouseEvents = covered
+        }
     }
 
     // The app is rarely "active", so make sure editing shortcuts still reach the field.

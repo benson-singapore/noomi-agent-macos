@@ -13,6 +13,7 @@ final class WidgetController: NSObject {
     private let windows: WindowManager
     private let avatarPanel = FloatingPanel()
     private let chatPanel = FloatingPanel()
+    private var fullScreenTimer: Timer?
     private let captionPanel = FloatingPanel()
     private let layout = OverlayLayout()
     private let captionLayout = CaptionLayout()
@@ -69,6 +70,7 @@ final class WidgetController: NSObject {
         buildPanels()
         observe()
         registerPointerKeys()
+        watchFullScreen()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.handleKey(event) == true ? nil : event
         }
@@ -78,6 +80,36 @@ final class WidgetController: NSObject {
                                                name: NSWindow.didResignKeyNotification, object: chatPanel)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    }
+
+    // MARK: Full-screen apps
+
+    /// With "show over full-screen apps" off, notices when the screen she is on turns to a full-screen
+    /// app and when it comes back. Space changes announce themselves; the timer catches the rest.
+    private func watchFullScreen() {
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        fullScreenTimer = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateCover() }
+        }
+    }
+
+    @objc private func spaceChanged() {
+        updateCover()
+        // The new Space may settle a moment later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.updateCover() }
+    }
+
+    private func updateCover() {
+        let wants = !model.settings.prefs.fullScreenVisible
+        var avatar = false, island = false
+        if wants {
+            let mine = avatarPanel.screen ?? NSScreen.main
+            avatar = mine.flatMap(Spaces.isFullScreen(on:)) ?? false
+            island = NSScreen.screens.first.flatMap(Spaces.isFullScreen(on:)) ?? false
+        }
+        if model.coveredByFullScreen != avatar { model.coveredByFullScreen = avatar }
+        if model.islandCovered != island { model.islandCovered = island }
     }
 
     private func buildPanels() {
@@ -302,6 +334,11 @@ final class WidgetController: NSObject {
             captionPanel.level = level
             web.set(level: level)
             wardrobe.set(level: level)
+            // Over a full-screen app she steps out of sight, when asked to.
+            let covered = model.coveredByFullScreen
+            avatarPanel.covered = covered
+            captionPanel.covered = covered
+            chatPanel.covered = covered && model.inputStyle == .simple
             setVisible(chatPanel, model.inputOpen)
             // With the conversation open the words are in it; only what needs attention stays above her head.
             let bubble = model.bubble
@@ -477,6 +514,9 @@ final class WidgetController: NSObject {
             menu.addItem(ActionMenuItem("停止回复和朗读") { [model] in model.stop() })
         }
         menu.addItem(.separator())
+        menu.addItem(ActionMenuItem("在全屏应用上显示（\(prefs.fullScreenKeyLabel)）", on: prefs.fullScreenVisible) { [model] in
+            model.toggleFullScreenVisible()
+        })
         menu.addItem(ActionMenuItem("自动朗读回复", on: prefs.autoSpeak) { [model] in
             model.settings.prefs.autoSpeak.toggle()
             if !model.settings.prefs.autoSpeak { model.tts.stop() }

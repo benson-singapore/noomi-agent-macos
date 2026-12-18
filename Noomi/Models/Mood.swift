@@ -3,6 +3,8 @@ import Foundation
 enum Mood: Equatable {
     case calm, daydream, bored, sleepy
     case listening, thinking, working(String), speaking, happy, poked(String), confused
+    /// Keeping company during a pomodoro: studying, or on a break.
+    case focusing, resting
     /// A little turn put on while idle.
     case acting(LookSlot)
 
@@ -19,6 +21,8 @@ enum Mood: Equatable {
         case .happy: "😆"
         case .poked(let emoji): emoji
         case .confused: "😵‍💫"
+        case .focusing: "🍅"
+        case .resting: "☕️"
         case .acting(.working): "💻"
         case .acting(.thinking): "🔮"
         case .acting(.waking): "🙆"
@@ -40,6 +44,8 @@ enum Mood: Equatable {
         case .working: "忙活中…"
         case .speaking: "说话中"
         case .confused: "出错了"
+        case .focusing: "陪你专注"
+        case .resting: "休息中"
         case .acting(.working): "忙活一下"
         case .acting(.thinking): "琢磨中"
         case .acting(.waking): "伸个懒腰"

@@ -65,6 +65,19 @@ struct Preferences: Codable {
     var richExpandedWidth: Double?
     var richExpandedHeight = 500.0
     var bubbleSeconds = 12.0
+    /// Pomodoro clock, in minutes.
+    var pomodoroFocus = 25.0
+    var pomodoroShort = 5.0
+    var pomodoroLong = 15.0
+    /// A long break after this many focus rounds.
+    var pomodoroEvery = 4.0
+    /// The next phase starts by itself when one ends.
+    var pomodoroAuto = true
+    var pomodoroNotify = true
+    var pomodoroVoice = true
+    var pomodoroSound = true
+    /// A countdown on the island while the clock runs.
+    var pomodoroIsland = true
     /// Opens the quick wardrobe card; ⌃⌥W unless changed.
     var wardrobeHotKey = true
     var wardrobeKeyCode = 13

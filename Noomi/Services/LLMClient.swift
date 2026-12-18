@@ -99,7 +99,8 @@ struct LLMClient {
                 }
                 return ["role": message.role.rawValue, "content": content]
             }
-            let text = message.text.isEmpty && message.role == .user && !pictures.isEmpty ? "（发了一张图片）" : message.text
+            var text = message.text.isEmpty && message.role == .user && !pictures.isEmpty ? "（发了一张图片）" : message.text
+            if let note = message.note { text += "\n（\(note)）" }
             return ["role": message.role.rawValue, "content": text]
         }
         if !persona.isEmpty { wire.insert(["role": "system", "content": persona], at: 0) }

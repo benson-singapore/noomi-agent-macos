@@ -19,6 +19,8 @@ final class IslandController: NSObject {
     private var baseHeight: CGFloat = 36
 
     private static let side: CGFloat = 58
+    /// Added to each side while the pomodoro countdown is showing.
+    private static let clockExtra: CGFloat = 30
 
     init(model: AppModel, openInput: @escaping () -> Void) {
         self.model = model
@@ -65,7 +67,9 @@ final class IslandController: NSObject {
     }
 
     private var compactWidth: CGFloat {
-        let base = state.hasNotch ? state.notchWidth + 2 * Self.side : 210
+        // The countdown needs room beside the camera housing, or its digits slip under it.
+        let clockRoom: CGFloat = showsClock && model.proactive.current == nil ? 2 * Self.clockExtra : 0
+        let base = state.hasNotch ? state.notchWidth + 2 * Self.side + clockRoom : 210 + clockRoom
         return max(state.notchWidth + 60, base + model.settings.prefs.islandExtraWidth)
     }
 
@@ -83,15 +87,19 @@ final class IslandController: NSObject {
 
     // MARK: Showing and hiding
 
-    private var wanted: Bool { model.proactive.current != nil || state.live != nil }
+    private var wanted: Bool { model.proactive.current != nil || state.live != nil || showsClock }
+
+    /// The pomodoro countdown keeps the island up for as long as it runs.
+    private var showsClock: Bool { model.pomodoro.isShowing && model.settings.prefs.pomodoroIsland }
 
     private func observe() {
         withObservationTracking {
             let live = model.islandLive
             let nudge = model.proactive.current
+            let clock = showsClock
             applyHeight()
             followLive(live)
-            if nudge != nil || state.live != nil { show() } else { hide() }
+            if nudge != nil || state.live != nil || clock { show() } else { hide() }
             if visible { apply(animated: true) }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }

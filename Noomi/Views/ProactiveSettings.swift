@@ -26,7 +26,7 @@ struct ProactiveSettings: View {
 
             if settings.prefs.proactive {
                 Section("她会说什么") {
-                    ForEach(NudgeKind.allCases) { kind in
+                    ForEach(NudgeKind.visits) { kind in
                         Toggle("\(kind.emoji)  \(kind.title)", isOn: Binding(
                             get: { !settings.prefs.proactiveOff.contains(kind.rawValue) },
                             set: { on in

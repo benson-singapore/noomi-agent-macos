@@ -3,7 +3,12 @@ import Foundation
 /// Why Noomi comes to find you.
 enum NudgeKind: String, Codable, CaseIterable, Identifiable {
     case water, move, study, fun, checkin, miss, morning, lunch, night
+    /// Set off by the pomodoro clock, not by the schedule of idle visits.
+    case pomodoroFocus, pomodoroBreak
     var id: String { rawValue }
+
+    /// The visits she makes when you have been quiet.
+    static var visits: [NudgeKind] { allCases.filter { $0 != .pomodoroFocus && $0 != .pomodoroBreak } }
 
     var emoji: String {
         switch self {
@@ -16,6 +21,8 @@ enum NudgeKind: String, Codable, CaseIterable, Identifiable {
         case .morning: "☀️"
         case .lunch: "🍚"
         case .night: "🌙"
+        case .pomodoroFocus: "🍅"
+        case .pomodoroBreak: "☕️"
         }
     }
 
@@ -30,6 +37,8 @@ enum NudgeKind: String, Codable, CaseIterable, Identifiable {
         case .morning: "早安"
         case .lunch: "吃饭提醒"
         case .night: "晚安"
+        case .pomodoroFocus: "该专注了"
+        case .pomodoroBreak: "该休息了"
         }
     }
 
@@ -45,6 +54,7 @@ enum NudgeKind: String, Codable, CaseIterable, Identifiable {
         case .morning: "向用户道早安，说一句让人有精神的话"
         case .lunch: "提醒用户该吃饭了，别又拖着不吃"
         case .night: "催用户早点休息，向他道晚安"
+        case .pomodoroFocus, .pomodoroBreak: "番茄钟到点了"
         }
     }
 
@@ -60,6 +70,8 @@ enum NudgeKind: String, Codable, CaseIterable, Identifiable {
         case .morning: ["早安！今天也要元气满满哦 ☀️", "起床啦起床啦，今天想先做什么？"]
         case .lunch: ["中午啦，吃饭了没？别又拖着！", "该吃饭了，吃点好的犒劳自己吧 🍚"]
         case .night: ["不早啦，早点休息，明天再陪你。", "晚安～放下手机，闭上眼睛，我在这儿守着你 🌙"]
+        case .pomodoroFocus: ["休息结束，该专注啦！"]
+        case .pomodoroBreak: ["专注完成，休息一下吧！"]
         }
     }
 }

@@ -77,12 +77,24 @@ struct WidgetView: View {
                     SpeakingRing().padding(-3 * scale)
                 }
             }
+            .overlay {
+                if model.pomodoro.isActive {
+                    PomodoroRing(clock: model.pomodoro, lineWidth: 3.2 * scale).padding(-3.5 * scale)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 MediaBadge(items: model.mediaBadge, size: 26 * scale) { hover.mediaFrame = $0 }
                     .offset(x: -9 * scale, y: -16 * scale)
             }
+            // The countdown sits on top of her head, in the middle, where nothing can cut it off.
+            .overlay(alignment: .top) {
+                if model.pomodoro.isShowing {
+                    ClockBadge(clock: model.pomodoro, scale: scale)
+                        .offset(y: -13 * scale)
+                }
+            }
             .overlay(alignment: .topTrailing) {
-                if prefs.showMoodBadge {
+                if prefs.showMoodBadge, !model.pomodoro.isShowing {
                     MoodBadge(emoji: model.mood.emoji, size: 24 * scale)
                         .offset(x: 9 * scale, y: -18 * scale)
                 }
@@ -175,5 +187,60 @@ private struct FloatingEmoji: View {
             .onAppear {
                 withAnimation(.easeInOut(duration: 0.9).repeatForever()) { up = true }
             }
+    }
+}
+
+/// The time left in the running pomodoro as a ring that empties clockwise from the top.
+struct PomodoroRing: View {
+    let clock: Pomodoro
+    var lineWidth: CGFloat
+
+    var body: some View {
+        let focus = clock.phase == .focus
+        let color = focus ? Color(red: 1, green: 0.27, blue: 0.23) : Color(red: 0.25, green: 0.8, blue: 0.5)
+        ZStack {
+            Circle().stroke(.black.opacity(0.18), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: max(0.004, 1 - clock.progress))
+                .stroke(color.gradient, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .shadow(color: color.opacity(0.55), radius: lineWidth * 0.8)
+                .animation(.linear(duration: 1), value: clock.remaining)
+        }
+        .opacity(clock.paused ? 0.45 : 1)
+        .allowsHitTesting(false)
+        .accessibilityLabel("番茄钟剩余 \(Pomodoro.spoken(clock.remaining))")
+    }
+}
+
+/// The time left, on the avatar's shoulder, for as long as a round runs.
+private struct ClockBadge: View {
+    let clock: Pomodoro
+    var scale: CGFloat
+
+    var body: some View {
+        let focus = (clock.phase ?? clock.upNext) == .focus
+        HStack(spacing: 3 * scale) {
+            Text(clock.phase?.emoji ?? (clock.upNext == .focus ? "🍅" : "☕️"))
+                .font(.system(size: 11 * scale))
+            if clock.isActive {
+                Text(Pomodoro.clock(clock.remaining))
+                    .font(.system(size: 13 * scale, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(countsDown: true))
+            } else {
+                Text(clock.upNext == .focus ? "待专注" : "待休息")
+                    .font(.system(size: 11 * scale, weight: .bold, design: .rounded))
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8 * scale)
+        .padding(.vertical, 3.5 * scale)
+        .background(.black.opacity(0.78), in: .capsule)
+        .overlay(Capsule().strokeBorder((focus ? Color.red : Color.green).opacity(0.85), lineWidth: 1.5 * scale))
+        .opacity(clock.paused ? 0.6 : 1)
+        .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+        .animation(.default, value: clock.remaining)
+        .allowsHitTesting(false)
     }
 }

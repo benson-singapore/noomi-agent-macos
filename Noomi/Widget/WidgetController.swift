@@ -452,8 +452,26 @@ final class WidgetController: NSObject {
         menu.addItem(ActionMenuItem("新会话") { [model] in model.newSession() })
         menu.addItem(ActionMenuItem("聊天记录…") { [windows] in windows.showHistory() })
         menu.addItem(ActionMenuItem("戳一戳") { [model] in model.poke() })
+        let clock = model.pomodoro
+        if let phase = clock.phase {
+            let state = clock.paused ? "已暂停 " : ""
+            submenu("\(phase.emoji) \(phase.title) \(state)\(Pomodoro.clock(clock.remaining))", [
+                clock.paused
+                    ? ActionMenuItem("继续") { clock.resume() }
+                    : ActionMenuItem("暂停") { clock.pause() },
+                ActionMenuItem(phase.isBreak ? "跳过休息，开始专注" : "提前休息") { clock.skip() },
+                ActionMenuItem("停止番茄钟") { clock.stop() },
+            ])
+        } else {
+            submenu("🍅 番茄钟", [
+                ActionMenuItem("开始专注 \(Int(prefs.pomodoroFocus)) 分钟") { clock.start() },
+                ActionMenuItem("开始休息 \(Int(prefs.pomodoroShort)) 分钟") { clock.startBreak(long: false) },
+            ] + (clock.upNext.map { next in
+                [ActionMenuItem(next == .focus ? "开始下一个番茄" : "开始休息") { clock.startNext() }]
+            } ?? []))
+        }
         menu.addItem(ActionMenuItem("让 \(prefs.name) 来找我") { [model] in
-            model.proactive.trigger(NudgeKind.allCases.randomElement()!)
+            model.proactive.trigger(NudgeKind.visits.randomElement()!)
         })
         if model.isGenerating || model.tts.isSpeaking {
             menu.addItem(ActionMenuItem("停止回复和朗读") { [model] in model.stop() })

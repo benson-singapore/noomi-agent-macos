@@ -77,8 +77,18 @@ struct IslandView: View {
         .padding(.horizontal, 14)
     }
 
+    private var clock: Pomodoro? {
+        model.pomodoro.isShowing && model.settings.prefs.pomodoroIsland ? model.pomodoro : nil
+    }
+
     private var centreLabel: String {
         if let nudge { return "\(nudge.kind.title)" }
+        if state.live == nil, let clock {
+            guard let phase = clock.phase else {
+                return clock.upNext == .focus ? "休息结束，该专注了" : "专注完成，该休息了"
+            }
+            return "\(phase.emoji) \(phase.title)" + (clock.paused ? " · 已暂停" : "中")
+        }
         return model.mood.caption
     }
 
@@ -97,6 +107,8 @@ struct IslandView: View {
                         .transition(.scale)
                 }
             }
+            .padding(2.5)
+            .overlay { clockRing }
             .modifier(Bobbing(active: nudge != nil && !model.proactive.reading))
     }
 
@@ -118,6 +130,8 @@ struct IslandView: View {
                     .symbolEffect(.variableColor.iterative.reversing, options: .repeating)
                     .accessibilityLabel("朗读")
             }
+        } else if state.live == nil, let clock {
+            clockControl(clock)
         } else if let live = state.live {
             switch live {
             case .thinking: ThinkingDots()
@@ -127,6 +141,54 @@ struct IslandView: View {
             case .poked(let emoji): Text(emoji).font(.system(size: 17)).modifier(Wiggle(fast: true))
             case .confused: Text("😵‍💫").font(.system(size: 17)).modifier(Wiggle())
             }
+        }
+    }
+
+    /// The progress of the running phase, drawn around her face.
+    @ViewBuilder
+    private var clockRing: some View {
+        if nudge == nil, let clock, clock.isActive {
+            PomodoroRing(clock: clock, lineWidth: 2)
+        }
+    }
+
+    /// Pause and resume while it runs; once a round is over, the button that starts the next one.
+    @ViewBuilder
+    private func clockControl(_ clock: Pomodoro) -> some View {
+        if let phase = clock.phase {
+            Button {
+                clock.paused ? clock.resume() : clock.pause()
+            } label: {
+                Image(systemName: clock.paused ? "play.fill" : "pause.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 28, height: 28)
+                    .background(.white.opacity(0.18), in: .circle)
+                    .contentShape(.circle)
+                    .contentTransition(.symbolEffect(.replace))
+            }
+            .buttonStyle(.plain)
+            .help(clock.paused ? "继续" : "暂停")
+            .accessibilityLabel(clock.paused ? "继续\(phase.title)" : "暂停\(phase.title)")
+        } else if let next = clock.upNext {
+            let focus = next == .focus
+            Button {
+                clock.startNext()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "play.fill").font(.system(size: 9, weight: .bold))
+                    Text(focus ? "专注" : "休息").font(.system(size: 12, weight: .semibold, design: .rounded))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .frame(height: 26)
+                .background(focus ? Color(red: 1, green: 0.32, blue: 0.27) : Color(red: 0.2, green: 0.72, blue: 0.45), in: .capsule)
+                .contentShape(.capsule)
+                .fixedSize()
+            }
+            .buttonStyle(.plain)
+            .help(focus ? "开始下一个专注" : "开始休息")
+            .accessibilityLabel(focus ? "开始专注" : "开始休息")
         }
     }
 

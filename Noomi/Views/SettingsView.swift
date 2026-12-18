@@ -17,6 +17,7 @@ final class SettingsTabs: NSTabViewController {
         add("外观与行为", "slider.horizontal.3", LookSettings(model: model))
         add("网页面板", "macwindow", WebPanelSettings(model: model))
         add("主动聊天", "bubble.left.and.text.bubble.right", ProactiveSettings(model: model))
+        add("番茄钟", "timer", PomodoroSettings(model: model))
         add("关于", "info.circle", AboutSettings())
     }
 

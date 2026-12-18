@@ -24,7 +24,8 @@ enum LookSlot: String, CaseIterable, Codable {
     init(mood: Mood) {
         self = switch mood {
         case .thinking: .thinking
-        case .working: .working
+        case .working, .focusing: .working
+        case .resting: .idle
         case .happy: .celebrate
         case .poked: .flirt
         case .acting(let slot): slot

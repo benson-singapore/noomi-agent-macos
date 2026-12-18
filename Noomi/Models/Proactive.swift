@@ -27,6 +27,8 @@ final class Proactive {
     private var lastKind: NudgeKind?
     private var task: Task<Void, Never>?
     private var readStarted = false
+    /// Seconds a reading card has waited for the voice to start.
+    private var readWait = 0
 
     func attach(_ model: AppModel) {
         self.model = model
@@ -135,7 +137,21 @@ final class Proactive {
         }
     }
 
-    private func present(_ nudge: Nudge) {
+    /// A card that appears at once and, unless told otherwise, is read out in her voice.
+    func announce(_ kind: NudgeKind, _ text: String, speak: Bool) {
+        guard let model else { return }
+        task?.cancel()
+        writing = false
+        if reading { model.tts.stop() }
+        present(Nudge(kind: kind, text: text), record: false)
+        guard speak else { return }
+        reading = true
+        readStarted = false
+        readWait = 0
+        model.speakNow(text)
+    }
+
+    private func present(_ nudge: Nudge, record: Bool = true) {
         guard let model else { return }
         let now = Date()
         lastNudge = now
@@ -147,7 +163,7 @@ final class Proactive {
         readStarted = false
         current = nudge
         // So that answering her carries on from what she just said.
-        model.chats.append(ChatMessage(role: .assistant, text: nudge.text), to: model.chats.currentID)
+        if record { model.chats.append(ChatMessage(role: .assistant, text: nudge.text), to: model.chats.currentID) }
         // The words appear above her avatar, silently; the island only says she is here.
         model.say(nudge.text)
     }
@@ -169,6 +185,10 @@ final class Proactive {
             } else if readStarted {
                 secondsLeft -= 1
                 if secondsLeft <= 0 { dismiss() }
+            } else {
+                // The voice never came (an error, or it is switched off): do not hang there.
+                readWait += 1
+                if readWait > 25 { dismiss() }
             }
             return
         }

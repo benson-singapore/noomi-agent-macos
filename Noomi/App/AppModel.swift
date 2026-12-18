@@ -30,6 +30,7 @@ final class AppModel {
     let looks: LookStore
     let tts: TTSService
     let proactive = Proactive()
+    let pomodoro = Pomodoro()
     /// The last time the user talked to her, poked her or opened the input.
     private(set) var lastInteraction = Date()
 
@@ -95,6 +96,7 @@ final class AppModel {
         tts = TTSService(settings: settings)
         looks = LookStore(settings: settings)
         proactive.attach(self)
+        pomodoro.attach(self)
         // The caption moves on the moment the next reply becomes audible.
         tts.onStart = { [weak self] tag in
             guard let self, let index = turns.firstIndex(where: { $0.id == tag }), index > 0 else { return }
@@ -191,6 +193,7 @@ final class AppModel {
             return streamingReply?.text.isEmpty == false && !tts.isBusy ? .speaking : .thinking
         }
         if inputOpen { return .listening }
+        if let phase = pomodoro.phase, !pomodoro.paused { return phase == .focus ? .focusing : .resting }
         if let act { return .acting(act) }
         return switch idleSeconds {
         case ..<25: .calm
@@ -213,6 +216,11 @@ final class AppModel {
         guard !text.isEmpty || !pictures.isEmpty else { return }
         attachments = []
         touch()
+        // Clock commands are understood on the spot, with no model involved.
+        if pictures.isEmpty, let answer = pomodoro.respond(to: text) {
+            localExchange(question: text, answer: answer)
+            return
+        }
         // Nothing left to hear or read, so the old bubble can go at once.
         if turns.allSatisfy(\.done), !tts.isBusy, !isCaptionRunning {
             turns = []
@@ -241,6 +249,11 @@ final class AppModel {
         worker = nil
     }
 
+    /// Whether the question is about studying, focus or how the days have gone.
+    private static func asksAboutFocus(_ text: String) -> Bool {
+        ["番茄", "专注", "学习", "效率", "计时", "最近", "这几天", "这周", "今天", "进度", "努力", "工作了", "复习"].contains { text.contains($0) }
+    }
+
     private func generate() async {
         guard let id = generatingID, let turn = turns.first(where: { $0.id == id }),
               let sessionID = turn.sessionID,
@@ -255,7 +268,11 @@ final class AppModel {
         var answer = ""
         var splitter = SentenceSplitter()
         do {
-            for try await event in client.stream(messages: messages, persona: settings.prefs.persona,
+            var persona = settings.prefs.persona
+            if let facts = pomodoro.contextForModel(), Self.asksAboutFocus(messages.last?.text ?? "") || pomodoro.isShowing {
+                persona += "\n\n" + facts
+            }
+            for try await event in client.stream(messages: messages, persona: persona,
                                                  sessionID: session.remoteID) {
                 if Task.isCancelled { return }
                 switch event {
@@ -393,6 +410,11 @@ final class AppModel {
         if speak, settings.prefs.autoSpeak { tts.speak(text) }
     }
 
+    /// Puts a line of hers into the conversation, together with a fact the model should know afterwards.
+    func noteForModel(_ line: String, note: String) {
+        chats.append(ChatMessage(role: .assistant, text: line, note: note), to: chats.currentID)
+    }
+
     // MARK: Pictures in a message
 
     var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
@@ -431,6 +453,33 @@ final class AppModel {
         attach(fileURLs: panel.urls)
     }
 
+    /// A question the app answers itself: it joins the history like any other exchange.
+    private func localExchange(question: String, answer: String) {
+        let sessionID = chats.currentID
+        chats.append(ChatMessage(role: .user, text: question), to: sessionID)
+        chats.append(ChatMessage(role: .assistant, text: answer), to: sessionID)
+        let queued = isGenerating || tts.isBusy
+        if queued {
+            turns.append(Turn(bubble: Bubble(text: answer), done: true))
+            if settings.prefs.autoSpeak { tts.enqueue(answer) }
+        } else {
+            turns = [Turn(bubble: Bubble(text: answer), done: true)]
+            bubbleAge = 0
+            if settings.prefs.autoSpeak { tts.speak(answer) }
+        }
+    }
+
+    /// Reads a reminder out loud now, or as soon as what is being said is finished.
+    func speakNow(_ text: String) {
+        if isGenerating || tts.isBusy {
+            tts.enqueue(text)
+        } else {
+            turns = [Turn(bubble: Bubble(text: text), done: true)]
+            bubbleAge = 0
+            tts.speak(text)
+        }
+    }
+
     func poke() {
         touch()
         let reactions = [
@@ -453,7 +502,11 @@ final class AppModel {
     }
 
     /// Something is going on that a proactive card must not talk over.
-    var isOccupied: Bool { isGenerating || tts.isBusy || inputOpen || isCaptionRunning }
+    var isOccupied: Bool {
+        isGenerating || tts.isBusy || inputOpen || isCaptionRunning
+            // No idle chatter while she is keeping you company in a focus round.
+            || (pomodoro.phase == .focus && !pomodoro.paused)
+    }
 
     /// Reads a line aloud, the caption above the avatar following the voice. Does nothing mid-conversation.
     func readAloud(_ text: String) {
@@ -627,6 +680,7 @@ final class AppModel {
             if bubbleAge >= settings.prefs.bubbleSeconds { turns = [] }
         }
 
+        pomodoro.tick()
         proactive.tick()
     }
 

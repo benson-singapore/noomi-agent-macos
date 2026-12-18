@@ -9,6 +9,8 @@ struct ChatMessage: Codable, Identifiable, Equatable {
     var date = Date()
     /// Pictures and clips that came with a reply; their text is not part of `text`.
     var media: [MediaItem]?
+    /// Something the model should know about this message that the user does not see.
+    var note: String?
 }
 
 struct ChatSession: Codable, Identifiable, Equatable {

@@ -60,10 +60,16 @@ struct AboutSettings: View {
             }
 
             Section {
-                Button("复制版本信息") {
-                    let text = "Noomi \(version) (\(build)) · \(systemVersion) · \(architecture)"
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text, forType: .string)
+                HStack(spacing: 16) {
+                    Link("官方网站", destination: URL(string: "https://noomi.benson.in.net/")!)
+                    Link("GitHub 源码", destination: ReleaseUpdates.repository)
+                    Link("反馈问题", destination: ReleaseUpdates.repository.appendingPathComponent("issues"))
+                    Spacer()
+                    Button("复制版本信息") {
+                        let text = "Noomi \(version) (\(build)) · \(systemVersion) · \(architecture)"
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(text, forType: .string)
+                    }
                 }
             } footer: {
                 Text("反馈问题时，附上这行版本信息会更容易定位。")

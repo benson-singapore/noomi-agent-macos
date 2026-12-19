@@ -76,7 +76,8 @@ final class ReleaseUpdates {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     }
 
-    static let releasesPage = URL(string: "https://github.com/benson-singapore/noomi-agent-macos/releases")!
+    static let repository = URL(string: "https://github.com/benson-singapore/noomi-agent-macos")!
+    static let releasesPage = repository.appendingPathComponent("releases")
 
     var availableRelease: Release?
     var status: Status = .idle

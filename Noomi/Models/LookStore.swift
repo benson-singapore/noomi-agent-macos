@@ -217,7 +217,8 @@ final class LookStore {
 
     var favoriteCount: Int { looks.filter { favorites.contains($0.id) }.count }
 
-    var isConfigured: Bool { !settings.looksAPIKey.isEmpty && !settings.prefs.looksURL.isEmpty }
+    private var apiKey: String { settings.looksAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var isConfigured: Bool { !apiKey.isEmpty && endpoint != nil }
     var active: Look? { looks.first { $0.id == activeID } }
     /// Daily looks are set up and there is something to show.
     var isReady: Bool { isConfigured && !looks.isEmpty }
@@ -232,9 +233,12 @@ final class LookStore {
 
     /// What a request for `url` has to carry; the key only ever goes to the configured server.
     func headers(for url: URL) -> [String: String] {
-        guard url.host() == endpoint?.host(), url.scheme == endpoint?.scheme else { return [:] }
-        let key = settings.looksAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        return key.isEmpty ? [:] : ["X-API-Key": key]
+        let defaultPort = url.scheme?.lowercased() == "https" ? 443 : 80
+        guard let endpoint, !apiKey.isEmpty,
+              url.scheme?.lowercased() == endpoint.scheme?.lowercased(),
+              url.host()?.lowercased() == endpoint.host()?.lowercased(),
+              (url.port ?? defaultPort) == (endpoint.port ?? defaultPort) else { return [:] }
+        return ["X-API-Key": apiKey]
     }
 
     private func remoteURL(_ path: String) -> URL? {
@@ -477,17 +481,16 @@ final class LookStore {
     }
 
     private var endpoint: URL? {
-        URL(string: settings.prefs.looksURL.trimmingCharacters(in: .whitespacesAndNewlines))
+        let address = settings.prefs.looksURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", url.host()?.isEmpty == false else { return nil }
+        return url
     }
 
     private func request(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.timeoutInterval = 60
-        // The key only ever goes to the configured server.
-        if url.host() == endpoint?.host(), url.scheme == endpoint?.scheme {
-            request.setValue(settings.looksAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                             forHTTPHeaderField: "X-API-Key")
-        }
+        request.allHTTPHeaderFields = headers(for: url)
         return request
     }
 
@@ -500,7 +503,8 @@ final class LookStore {
         parts.queryItems = items
         // A bare "#" or "+" would be read as something else by the server.
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        let (data, response) = try await URLSession.shared.data(for: request(parts.url!))
+        guard let url = parts.url else { throw ServiceError(message: "形象接口地址无效") }
+        let (data, response) = try await URLSession.shared.data(for: request(url))
         try ServiceError.check(response, body: data)
         // Replies are wrapped as {code, message, data}; accept the bare form too.
         if let wrapped = try? JSONDecoder().decode(Envelope.self, from: data) { return wrapped.data }

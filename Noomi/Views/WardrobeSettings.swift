@@ -184,12 +184,15 @@ struct WardrobeSettings: View {
         @Bindable var settings = model.settings
         VStack(alignment: .leading, spacing: 10) {
             LabeledContent("接口地址") {
-                TextField("接口地址", text: $settings.prefs.looksURL).labelsHidden()
+                TextField("接口地址", text: $settings.prefs.looksURL,
+                          prompt: Text("填写你的 Telegram 网关消息地址")).labelsHidden()
             }
             LabeledContent("API Key") {
                 SecureField("API Key", text: $settings.looksAPIKey, prompt: Text("保存在钥匙串")).labelsHidden()
             }
             if !looks.isReady {
+                Text("使用自己的 Telegram 网关和话题地址。没有网关时，可在「本地上传」里使用内置形象或导入素材。")
+                    .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("加载每日形象") {
                         settings.prefs.outfitID = Outfit.dailyID

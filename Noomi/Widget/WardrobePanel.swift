@@ -5,6 +5,7 @@ import SwiftUI
 @Observable
 final class WardrobeState {
     var visible = false
+    var source: WardrobeSource = .local
     /// 0 → 1 while the card pops in.
     var amount = 0.0
     var message = ""
@@ -52,7 +53,10 @@ final class WardrobePanelController: NSObject {
     func open() {
         hideTask?.cancel()
         hideTask = nil
-        if model.settings.prefs.wardrobeSource == .daily, model.looks.isConfigured, model.looks.looks.isEmpty || stale { Task { await model.looks.refresh() } }
+        state.source = model.settings.prefs.outfitID == Outfit.dailyID ? .daily : .local
+        if state.source == .daily, model.looks.isConfigured, model.looks.looks.isEmpty || stale {
+            Task { await model.looks.refresh() }
+        }
         state.amount = 0
         state.visible = true
         place(at: NSEvent.mouseLocation)
@@ -99,7 +103,7 @@ final class WardrobePanelController: NSObject {
     /// How many outfits the card lists right now.
     private var listedCount: Int {
         let prefs = model.settings.prefs
-        return prefs.wardrobeSource == .local
+        return state.source == .local
             ? model.avatars.outfits.count
             : model.looks.listed(favoritesOnly: prefs.wardrobeFavoritesOnly).count
     }
@@ -184,7 +188,7 @@ private struct WardrobeRoot: View {
     private let radius: CGFloat = 26
     private var favoritesOnly: Bool { model.settings.prefs.wardrobeFavoritesOnly }
     private var shown: [Look] { looks.listed(favoritesOnly: favoritesOnly) }
-    private var source: WardrobeSource { model.settings.prefs.wardrobeSource }
+    private var source: WardrobeSource { state.source }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -202,7 +206,7 @@ private struct WardrobeRoot: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            SourceTabs(source: Binding(get: { source }, set: { model.settings.prefs.wardrobeSource = $0 }), glass: true)
+            SourceTabs(source: Binding(get: { source }, set: { state.source = $0 }), glass: true)
             if source == .daily {
                 FavoritesTabs(favoritesOnly: Binding(get: { favoritesOnly },
                                                      set: { model.settings.prefs.wardrobeFavoritesOnly = $0 }),

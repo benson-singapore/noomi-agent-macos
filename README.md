@@ -14,6 +14,14 @@
 ![语音](https://img.shields.io/badge/语音-TTS_自动朗读-ff6fa5)
 ![运行方式](https://img.shields.io/badge/运行方式-菜单栏_%2F_无_Dock_图标-555555)
 
+<a href="./Noomi-宣传片.mp4?raw=true">
+  <img src="docs/images/noomi-preview.gif" width="672" alt="Noomi 实机演示：桌面聊天、语音回复、灵动岛番茄钟、快速换装和朋友圈">
+</a>
+
+**[▶ 观看 Noomi 有声宣传片](./Noomi-宣传片.mp4?raw=true)** · 51 秒 · 1080p · MP4
+
+周报还没动笔？听听 Noomi 怎么给你打气，再和她一起开个番茄钟。
+
 </div>
 
 ---
@@ -105,6 +113,8 @@ xcodebuild -project Noomi.xcodeproj -scheme Noomi -configuration Debug build
 | 点击头像左上角的小图标 | | 查看她发来的图片 / 视频 / 音频 |
 | `⌘+` `⌘-` `⌘0` | | 放大 / 缩小 / 实际大小（鼠标在头像上时） |
 | 右键头像 | | 聊天、新会话、聊天记录、戳一戳、快速换装、设置、退出 |
+
+片中的 `⌃B`（快速换装）和 `⌃N`（打开朋友圈）是自定义快捷键，可分别在「设置 → 换装」和「设置 → 网页面板」中配置。
 
 > `⌃Space` 同时是系统“切换输入法”的默认快捷键，冲突时请在系统设置 → 键盘 → 键盘快捷键 → 输入法里改掉，或在 Noomi 里换一个。
 

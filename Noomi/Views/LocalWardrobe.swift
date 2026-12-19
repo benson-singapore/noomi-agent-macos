@@ -9,24 +9,26 @@ struct OutfitCover: View {
 
     var body: some View {
         Group {
-            if outfit.isBuiltIn {
-                AvatarView(url: library.mediaURL(outfit, speaking: false)).allowsHitTesting(false)
-            } else {
-                Color.white.overlay {
-                    GeometryReader { box in
-                        if let image {
-                            Image(nsImage: image).resizable().scaledToFill()
-                                .frame(width: box.size.width, height: box.size.height, alignment: .top)
-                                .clipped()
-                        } else {
-                            ProgressView().controlSize(.small).frame(width: box.size.width, height: box.size.height)
-                        }
+            Color.white.overlay {
+                GeometryReader { box in
+                    if let image {
+                        Image(nsImage: image).resizable().scaledToFill()
+                            .frame(width: box.size.width, height: box.size.height, alignment: .top)
+                            .clipped()
+                    } else if outfit.isBuiltIn {
+                        Image(systemName: "person.crop.circle").foregroundStyle(.secondary)
+                            .frame(width: box.size.width, height: box.size.height)
+                    } else {
+                        ProgressView().controlSize(.small).frame(width: box.size.width, height: box.size.height)
                     }
                 }
             }
         }
         .task(id: outfit.coverFile) {
-            guard !outfit.isBuiltIn else { return }
+            if outfit.isBuiltIn {
+                image = library.coverURL(outfit).flatMap { try? Data(contentsOf: $0) }.flatMap(Portrait.crop)
+                return
+            }
             if outfit.coverFile == nil { await library.makeCover(for: outfit.id) }
             image = library.coverURL(outfit).flatMap { NSImage(contentsOf: $0) }
         }
@@ -50,7 +52,7 @@ struct LocalWardrobe: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("我的形象").font(.headline).padding(.leading, 10)
-                Text(current == Outfit.dailyID ? "正在使用每日形象，点下面任意一套换成本地形象" : "共 \(library.outfits.count - 1) 套")
+                Text(current == Outfit.dailyID ? "正在使用每日形象，点下面任意一套换成本地形象" : "共 \(library.outfits.count) 套")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
             }
@@ -63,13 +65,10 @@ struct LocalWardrobe: View {
                             } picture: {
                                 OutfitCover(library: library, outfit: outfit).allowsHitTesting(false)
                             }
-                            if outfit.isBuiltIn {
-                                Text("内置").font(.caption).foregroundStyle(.secondary).frame(height: 22)
-                            } else {
-                                Button(outfit.actions.isEmpty ? "动作素材" : "动作素材 \(outfit.actions.count)",
-                                       systemImage: "film.stack") { editing = OutfitRef(id: outfit.id) }
-                                    .controlSize(.small)
+                            Button(actionTitle(outfit), systemImage: "film.stack") {
+                                editing = OutfitRef(id: outfit.id)
                             }
+                            .controlSize(.small)
                         }
                     }
                     VStack(spacing: 6) {
@@ -96,6 +95,11 @@ struct LocalWardrobe: View {
         .sheet(item: $editing) { ref in
             OutfitEditor(model: model, id: ref.id)
         }
+    }
+
+    private func actionTitle(_ outfit: Outfit) -> String {
+        if outfit.isBuiltIn { return "查看视频（\(outfit.actions.count)）" }
+        return outfit.actions.isEmpty ? "动作素材" : "动作素材 \(outfit.actions.count)"
     }
 
     private func add() {
@@ -131,15 +135,21 @@ struct OutfitEditor: View {
     var body: some View {
         let outfit = library.outfit(id)
         VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                TextField("名称", text: Binding(get: { outfit.name }, set: { library.rename(id, to: $0) }))
-                    .textFieldStyle(.roundedBorder)
-                    .font(.headline)
-                Button("删除这套形象", role: .destructive) { confirmDelete = true }
+            if outfit.isBuiltIn {
+                Text("\(outfit.name)的形象视频").font(.headline)
+                ScrollView { actionTiles(outfit) }
+                    .frame(height: 380)
+            } else {
+                HStack {
+                    TextField("名称", text: Binding(get: { outfit.name }, set: { library.rename(id, to: $0) }))
+                        .textFieldStyle(.roundedBorder)
+                        .font(.headline)
+                    Button("删除这套形象", role: .destructive) { confirmDelete = true }
+                }
+                main(outfit)
+                Divider()
+                actions(outfit)
             }
-            main(outfit)
-            Divider()
-            actions(outfit)
             if !problems.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(problems, id: \.self) { Text($0) }
@@ -234,10 +244,7 @@ struct OutfitEditor: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 150)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 16) {
-                        ForEach(outfit.actions) { clip in tile(clip) }
-                    }
-                    .padding(2)
+                    actionTiles(outfit)
                 }
             }
             .frame(height: 300)
@@ -252,43 +259,61 @@ struct OutfitEditor: View {
         }
     }
 
-    private func tile(_ clip: OutfitClip) -> some View {
+    private func actionTiles(_ outfit: Outfit) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 14)], spacing: 16) {
+            ForEach(outfit.actions) { clip in tile(clip, outfit: outfit) }
+        }
+        .padding(2)
+    }
+
+    private func tile(_ clip: OutfitClip, outfit: Outfit) -> some View {
         VStack(spacing: 5) {
-            AvatarView(url: library.fileURL(clip.file))
+            AvatarView(url: library.mediaFileURL(clip.file, for: outfit))
                 .frame(width: 150, height: 150)
                 .background(.white)
                 .clipShape(.rect(cornerRadius: 14))
                 .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary) }
                 .overlay(alignment: .topTrailing) {
-                    Button { library.removeClip(clip.id, from: id) } label: {
-                        Image(systemName: "trash").font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 24, height: 24)
-                            .background(.black.opacity(0.5), in: .circle)
+                    if !outfit.isBuiltIn {
+                        Button { library.removeClip(clip.id, from: id) } label: {
+                            Image(systemName: "trash").font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white)
+                                .frame(width: 24, height: 24)
+                                .background(.black.opacity(0.5), in: .circle)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(6)
+                        .help("删除这段素材")
                     }
-                    .buttonStyle(.plain)
-                    .padding(6)
-                    .help("删除这段素材")
                 }
             Text(clip.name).font(.caption).lineLimit(1).frame(width: 150)
-            Menu {
-                ForEach(LookSlot.allCases, id: \.self) { slot in
-                    Toggle(slot.title, isOn: Binding(
-                        get: { clip.slots.contains(slot) },
-                        set: { on in
-                            var slots = clip.slots.filter { $0 != slot }
-                            if on { slots.append(slot) }
-                            library.setScenes(slots, of: clip.id, in: id)
-                        }))
-                }
-            } label: {
-                Text(clip.slots.isEmpty ? "未选场景（不会播放）" : clip.slots.map(\.title).joined(separator: " · "))
-                    .font(.caption2).lineLimit(1)
+            if outfit.isBuiltIn {
+                Text(clip.slots.map(\.title).joined(separator: " · "))
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            } else {
+                sceneMenu(clip)
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .frame(maxWidth: 150)
         }
+    }
+
+    private func sceneMenu(_ clip: OutfitClip) -> some View {
+        Menu {
+            ForEach(LookSlot.allCases, id: \.self) { slot in
+                Toggle(slot.title, isOn: Binding(
+                    get: { clip.slots.contains(slot) },
+                    set: { on in
+                        var slots = clip.slots.filter { $0 != slot }
+                        if on { slots.append(slot) }
+                        library.setScenes(slots, of: clip.id, in: id)
+                    }))
+            }
+        } label: {
+            Text(clip.slots.isEmpty ? "未选场景（不会播放）" : clip.slots.map(\.title).joined(separator: " · "))
+                .font(.caption2).lineLimit(1)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .frame(maxWidth: 150)
     }
 
     // MARK: Importing

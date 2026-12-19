@@ -122,7 +122,7 @@ struct Preferences: Codable {
     var voiceAPIURL = "http://127.0.0.1:8800"
     var voiceAPISpeaker = "zh_female_wenroutaozi_uranus_bigtts"
 
-    var outfitID = Outfit.dailyID
+    var outfitID = Outfit.builtInID
     var looksURL = "https://tg-api.benson.in.net/api/v1/accounts/2/channels/5854111202/messages?topic_id=22"
 }
 

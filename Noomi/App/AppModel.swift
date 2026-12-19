@@ -666,8 +666,10 @@ final class AppModel {
             slotSeconds = 0
         } else {
             slotSeconds += 1
-            // A long wait in one situation changes now and then too.
-            if slotSeconds >= 40 {
+            let outfitID = settings.prefs.outfitID
+            let isBuiltIn = outfitID != Outfit.dailyID && avatars.outfit(outfitID).isBuiltIn
+            // The bundled clips are five seconds long. Leave time for the current clip to finish.
+            if slotSeconds >= (isBuiltIn ? 6 : 40) {
                 looks.advance(slot)
                 avatars.advance(slot)
                 slotSeconds = 0

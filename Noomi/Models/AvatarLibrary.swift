@@ -18,6 +18,23 @@ struct OutfitClip: Codable, Identifiable, Equatable {
 /// One "outfit": a standby picture or clip, an optional speaking one, and any number of actions.
 struct Outfit: Codable, Identifiable, Equatable {
     static let builtInID = "builtin"
+    static let builtIns = [
+        bundled(builtInID, "西服", "default_avatar", actions: [
+            ("挥手打招呼", [.idle, .show]), ("双手比心", [.idle, .flirt]),
+            ("脸颊比心", [.flirt]), ("双手合十", [.flirt]),
+            ("开心比耶", [.idle, .celebrate]), ("飞吻", [.flirt]),
+        ]),
+        bundled("builtin-yellow-sweater", "奶黄色毛衣", "yellow_sweater_avatar", actions: [
+            ("双手捧脸", [.idle, .celebrate]), ("脸颊比心", [.flirt]),
+            ("双手比心", [.idle, .flirt]), ("飞吻", [.flirt]),
+            ("开心挥手", [.idle, .show, .celebrate]), ("双手合十", [.flirt]),
+        ]),
+        bundled("builtin-green-sweater", "绿色针织衫", "green_sweater_avatar", actions: [
+            ("双手比心", [.idle, .flirt]), ("托腮眨眼", [.idle, .flirt]),
+            ("勾手招呼", [.show]), ("飞吻", [.flirt]),
+            ("捂嘴偷笑", [.idle, .celebrate, .flirt]), ("张开双臂", [.show, .flirt]),
+        ]),
+    ]
     /// Stands for the gateway's daily look, which is not in the local library.
     static let dailyID = "daily"
     var id: String
@@ -29,8 +46,17 @@ struct Outfit: Codable, Identifiable, Equatable {
     var customCover: Bool?
     var clips: [OutfitClip]?
 
-    var isBuiltIn: Bool { id == Self.builtInID }
+    var isBuiltIn: Bool { Self.builtIns.contains { $0.id == id } }
     var actions: [OutfitClip] { clips ?? [] }
+
+    private static func bundled(_ id: String, _ name: String, _ resource: String,
+                                actions: [(name: String, slots: [LookSlot])]) -> Outfit {
+        let clips = actions.enumerated().map { index, action in
+            let file = index == 0 ? "\(resource).mp4" : "\(resource)-\(index + 1).mp4"
+            return OutfitClip(id: file, file: file, name: action.name, scenes: action.slots.map(\.rawValue))
+        }
+        return Outfit(id: id, name: name, idleFile: clips.first?.file, coverFile: "\(resource).jpg", clips: clips)
+    }
 }
 
 enum AvatarMediaError: LocalizedError {
@@ -53,13 +79,12 @@ final class AvatarLibrary {
 
     private let folder = AppPaths.support.appendingPathComponent("avatars", isDirectory: true)
     private var indexURL: URL { folder.appendingPathComponent("outfits.json") }
-    private static let builtIn = Outfit(id: Outfit.builtInID, name: "默认形象")
 
     /// What the pickers and drops accept.
     static let acceptedTypes: [UTType] = [.movie, .mpeg4Movie, .quickTimeMovie, .image, .gif]
 
     init() {
-        outfits = [Self.builtIn]
+        outfits = Outfit.builtIns
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: indexURL),
            let saved = try? JSONDecoder().decode([Outfit].self, from: data) {
@@ -68,34 +93,43 @@ final class AvatarLibrary {
     }
 
     func outfit(_ id: String) -> Outfit {
-        outfits.first { $0.id == id } ?? Self.builtIn
+        outfits.first { $0.id == id } ?? Outfit.builtIns[0]
     }
 
     func fileURL(_ name: String) -> URL { folder.appendingPathComponent(name) }
 
-    func coverURL(_ outfit: Outfit) -> URL? { outfit.coverFile.map(fileURL) }
+    func coverURL(_ outfit: Outfit) -> URL? {
+        outfit.coverFile.flatMap { mediaFileURL($0, for: outfit) }
+    }
+
+    func mediaFileURL(_ file: String, for outfit: Outfit) -> URL? {
+        if outfit.isBuiltIn { return Bundle.main.url(forResource: file, withExtension: nil) }
+        return fileURL(file)
+    }
 
     /// The standby picture or clip.
     func mediaURL(_ outfit: Outfit, speaking: Bool) -> URL? {
-        if outfit.isBuiltIn {
-            return Bundle.main.url(forResource: "default_avatar", withExtension: "mp4")
-        }
         let file = (speaking ? outfit.speakingFile : nil) ?? outfit.idleFile
-        return file.map(fileURL)
+        return file.flatMap { mediaFileURL($0, for: outfit) }
     }
 
     /// What to show for a situation: the speaking media while talking, else a clip made for it,
     /// else for the nearest one, else the standby media.
     func media(for outfit: Outfit, slot: LookSlot, speaking: Bool) -> URL? {
-        if outfit.isBuiltIn || outfit.actions.isEmpty { return mediaURL(outfit, speaking: speaking) }
-        if speaking, let file = outfit.speakingFile { return fileURL(file) }
-        var pool = outfit.actions.map { (url: fileURL($0.file), slots: $0.slots) }
-        if let idle = outfit.idleFile { pool.append((fileURL(idle), [.idle])) }
+        if outfit.actions.isEmpty { return mediaURL(outfit, speaking: speaking) }
+        if speaking, let file = outfit.speakingFile { return mediaFileURL(file, for: outfit) }
+        var pool = outfit.actions.compactMap { clip in
+            mediaFileURL(clip.file, for: outfit).map { (url: $0, slots: clip.slots) }
+        }
+        if let idle = mediaURL(outfit, speaking: false), !pool.contains(where: { $0.url == idle }) {
+            pool.append((idle, [.idle]))
+        }
         for candidate in [slot] + slot.fallbacks {
             let fits = pool.filter { $0.slots.contains(candidate) }
-            if !fits.isEmpty { return fits[(rotation[candidate] ?? 0) % fits.count].url }
+            let rotationSlot = outfit.isBuiltIn ? slot : candidate
+            if !fits.isEmpty { return fits[(rotation[rotationSlot] ?? 0) % fits.count].url }
         }
-        return pool.first?.url
+        return pool.first?.url ?? coverURL(outfit)
     }
 
     /// A situation is over: next time it comes up, show another clip.

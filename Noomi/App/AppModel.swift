@@ -187,7 +187,8 @@ final class AppModel {
             let pick = settings.prefs.clipMode == .random ? looks.randomClip() : looks.clip(for: slot)
             if let pick { return (pick.url, pick.scene.framing, looks.headers(for: pick.url), true) }
         }
-        return (avatars.mediaURL(avatars.outfit(settings.prefs.outfitID), speaking: mood == .speaking), .init(), [:], nil)
+        return (avatars.media(for: avatars.outfit(settings.prefs.outfitID), slot: slot, speaking: mood == .speaking),
+                .init(), [:], nil)
     }
 
     var mood: Mood {
@@ -563,6 +564,7 @@ final class AppModel {
         let slot = LookSlot(mood: mood)
         if slot != lastSlot {
             looks.advance(lastSlot)
+            avatars.advance(lastSlot)
             lastSlot = slot
             slotSeconds = 0
         } else {
@@ -570,6 +572,7 @@ final class AppModel {
             // A long wait in one situation changes now and then too.
             if slotSeconds >= 40 {
                 looks.advance(slot)
+                avatars.advance(slot)
                 slotSeconds = 0
             }
         }

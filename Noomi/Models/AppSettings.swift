@@ -25,6 +25,13 @@ enum TTSKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// Where the wardrobe's outfits come from.
+enum WardrobeSource: String, Codable, CaseIterable, Identifiable {
+    case local, daily
+    var id: Self { self }
+    var title: String { self == .local ? "本地上传" : "每日形象（接口）" }
+}
+
 enum ClipMode: String, Codable, CaseIterable, Identifiable {
     case smart, random
     var id: Self { self }
@@ -65,6 +72,10 @@ struct Preferences: Codable {
     var richExpandedWidth: Double?
     var richExpandedHeight = 500.0
     var bubbleSeconds = 12.0
+    /// The wardrobe lists only hearted looks.
+    var wardrobeFavoritesOnly = false
+    /// Which kind of outfit the wardrobe lists; uploaded ones to begin with.
+    var wardrobeSource = WardrobeSource.local
     /// Shown over apps that are full screen too; off, only on the desktop and ordinary windows.
     var fullScreenVisible = true
     /// Switches the above; ⌃H unless changed.

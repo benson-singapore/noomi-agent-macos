@@ -524,16 +524,15 @@ final class WidgetController: NSObject {
         submenu("形态", WidgetStyle.allCases.map { style in
             ActionMenuItem(style.title, on: prefs.style == style) { [model] in model.settings.prefs.style = style }
         })
-        if model.looks.isReady {
-            menu.addItem(ActionMenuItem("快速换装") { [weak self] in self?.wardrobe.open() })
-            menu.addItem(ActionMenuItem("换装设置…") { [windows] in windows.showWardrobe() })
-        } else {
-            submenu("换装", model.avatars.outfits.map { outfit in
+        menu.addItem(ActionMenuItem("快速换装") { [weak self] in self?.wardrobe.open() })
+        if model.avatars.outfits.count > 1 {
+            submenu("本地形象", model.avatars.outfits.map { outfit in
                 ActionMenuItem(outfit.name, on: prefs.outfitID == outfit.id) { [model] in
                     model.settings.prefs.outfitID = outfit.id
                 }
-            } + [ActionMenuItem("设置每日形象…") { [windows] in windows.showWardrobe() }])
+            })
         }
+        menu.addItem(ActionMenuItem("换装设置…") { [windows] in windows.showWardrobe() })
         for entry in model.settings.webPanels {
             menu.addItem(ActionMenuItem(entry.name) { [weak self] in self?.toggleWebPanel(entry.id) })
         }

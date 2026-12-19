@@ -52,7 +52,7 @@ final class WardrobePanelController: NSObject {
     func open() {
         hideTask?.cancel()
         hideTask = nil
-        if model.looks.isConfigured, model.looks.looks.isEmpty || stale { Task { await model.looks.refresh() } }
+        if model.settings.prefs.wardrobeSource == .daily, model.looks.isConfigured, model.looks.looks.isEmpty || stale { Task { await model.looks.refresh() } }
         state.amount = 0
         state.visible = true
         place(at: NSEvent.mouseLocation)
@@ -88,11 +88,20 @@ final class WardrobePanelController: NSObject {
     // MARK: Placement
 
     private var height: CGFloat {
-        let count = model.looks.looks.count
+        let count = listedCount
+        let emptyList = count == 0
         let rows = min(Self.maxRows, max(1, (count + Self.columns - 1) / Self.columns))
         // Rows are portrait + caption; an empty or unconfigured list shows a short note.
-        let body = count == 0 ? 90 : CGFloat(rows) * (Self.cell + 8) + CGFloat(rows - 1) * Self.spacing
+        let body = emptyList ? 90 : CGFloat(rows) * (Self.cell + 8) + CGFloat(rows - 1) * Self.spacing
         return Self.header + body + Self.margin + 6
+    }
+
+    /// How many outfits the card lists right now.
+    private var listedCount: Int {
+        let prefs = model.settings.prefs
+        return prefs.wardrobeSource == .local
+            ? model.avatars.outfits.count
+            : model.looks.listed(favoritesOnly: prefs.wardrobeFavoritesOnly).count
     }
 
     private var origin = NSPoint.zero
@@ -121,7 +130,7 @@ final class WardrobePanelController: NSObject {
         guard !observing else { return }
         observing = true
         withObservationTracking {
-            _ = model.looks.looks.count
+            _ = listedCount
         } onChange: { [weak self] in
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -173,11 +182,14 @@ private struct WardrobeRoot: View {
     private var looks: LookStore { model.looks }
     private var inUse: Bool { model.settings.prefs.outfitID == Outfit.dailyID }
     private let radius: CGFloat = 26
+    private var favoritesOnly: Bool { model.settings.prefs.wardrobeFavoritesOnly }
+    private var shown: [Look] { looks.listed(favoritesOnly: favoritesOnly) }
+    private var source: WardrobeSource { model.settings.prefs.wardrobeSource }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if looks.looks.isEmpty { empty } else { grid }
+            if source == .local { localGrid } else if shown.isEmpty { empty } else { grid }
         }
         .padding(.horizontal, WardrobePanelController.margin)
         .padding(.bottom, WardrobePanelController.margin)
@@ -190,18 +202,25 @@ private struct WardrobeRoot: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Text("换装").font(.headline)
-            if looks.isLoading { ProgressView().controlSize(.small) }
-            Spacer()
-            if let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
-                Button("换回今日") { choose(newest) }
-                    .buttonStyle(.plain)
-                    .font(.callout)
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .glassEffect(.regular.interactive(), in: .capsule)
+            SourceTabs(source: Binding(get: { source }, set: { model.settings.prefs.wardrobeSource = $0 }), glass: true)
+            if source == .daily {
+                FavoritesTabs(favoritesOnly: Binding(get: { favoritesOnly },
+                                                     set: { model.settings.prefs.wardrobeFavoritesOnly = $0 }),
+                              count: looks.favoriteCount, glass: true)
+                if looks.isLoading { ProgressView().controlSize(.small) }
             }
-            roundButton("arrow.clockwise", help: "刷新") { Task { await looks.refresh() } }
-                .disabled(looks.isLoading || !looks.isConfigured)
+            Spacer()
+            if source == .daily {
+                if let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
+                    Button("换回今日") { choose(newest) }
+                        .buttonStyle(.plain)
+                        .font(.callout)
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .glassEffect(.regular.interactive(), in: .capsule)
+                }
+                roundButton("arrow.clockwise", help: "刷新") { Task { await looks.refresh() } }
+                    .disabled(looks.isLoading || !looks.isConfigured)
+            }
             roundButton("xmark", help: "关闭", action: close)
         }
         .frame(height: WardrobePanelController.header)
@@ -220,7 +239,8 @@ private struct WardrobeRoot: View {
 
     private var empty: some View {
         VStack(spacing: 8) {
-            Text(looks.error ?? (looks.isConfigured ? (looks.isLoading ? "正在拉取形象…" : "还没有形象，点右上角刷新。") : "还没有配置形象接口，请到 设置 → 换装 里填写。"))
+            Text(looks.error ?? (favoritesOnly && !looks.looks.isEmpty ? "还没有收藏。点形象右上角的爱心，就会出现在这里。"
+                 : looks.isConfigured ? (looks.isLoading ? "正在拉取形象…" : "还没有形象，点右上角刷新。") : "还没有配置形象接口，请到 设置 → 换装 里填写。"))
                 .font(.callout)
                 .foregroundStyle(looks.error == nil ? Color.secondary : Color.red)
                 .multilineTextAlignment(.center)
@@ -228,12 +248,28 @@ private struct WardrobeRoot: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var localGrid: some View {
+        ScrollView(showsIndicators: false) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(WardrobePanelController.cell), spacing: WardrobePanelController.spacing),
+                                     count: WardrobePanelController.columns),
+                      spacing: WardrobePanelController.spacing) {
+                ForEach(model.avatars.outfits) { outfit in
+                    LocalOutfitCard(library: model.avatars, outfit: outfit, selected: model.settings.prefs.outfitID == outfit.id) {
+                        model.settings.prefs.outfitID = outfit.id
+                        close()
+                    }
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
     private var grid: some View {
         ScrollView(showsIndicators: false) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(WardrobePanelController.cell), spacing: WardrobePanelController.spacing),
                                      count: WardrobePanelController.columns),
                       spacing: WardrobePanelController.spacing) {
-                ForEach(looks.looks) { look in
+                ForEach(shown) { look in
                     WardrobeCard(store: looks, look: look, selected: inUse && look.id == looks.activeID) { choose(look) }
                 }
                 if looks.nextOffset > 0 {
@@ -265,6 +301,16 @@ private struct WardrobeCard: View {
     @State private var hovering = false
 
     var body: some View {
+        ZStack(alignment: .top) {
+            button
+            FavoriteHeart(store: store, look: look, size: 22)
+                .frame(width: 76, height: 76, alignment: .topLeading)
+                .offset(x: 56, y: 0)
+        }
+        .frame(width: WardrobePanelController.cell, height: WardrobePanelController.cell + 8)
+    }
+
+    private var button: some View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Color.white
@@ -295,5 +341,37 @@ private struct WardrobeCard: View {
         .task(id: look) {
             if let data = await store.picture(look) { image = Portrait.crop(data) }
         }
+    }
+}
+
+
+private struct LocalOutfitCard: View {
+    let library: AvatarLibrary
+    let outfit: Outfit
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                OutfitCover(library: library, outfit: outfit)
+                    .frame(width: 76, height: 76)
+                    .clipShape(.circle)
+                    .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1) }
+                    .overlay { Circle().stroke(selected ? Color.pink : .clear, lineWidth: 3).padding(-4) }
+                    .scaleEffect(hovering ? 1.07 : 1)
+                    .shadow(color: .black.opacity(0.18), radius: hovering ? 6 : 3, y: 2)
+                Text(outfit.name)
+                    .font(.caption)
+                    .foregroundStyle(selected ? Color.pink : .primary)
+                    .lineLimit(1)
+            }
+            .frame(width: WardrobePanelController.cell, height: WardrobePanelController.cell + 8)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
     }
 }

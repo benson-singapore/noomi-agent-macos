@@ -27,6 +27,95 @@ struct AvatarCard<Picture: View>: View {
     }
 }
 
+/// The little heart on a look's picture.
+struct FavoriteHeart: View {
+    let store: LookStore
+    let look: Look
+    var size: CGFloat = 26
+
+    var body: some View {
+        let on = store.isFavorite(look)
+        Button {
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { store.toggleFavorite(look) }
+        } label: {
+            Image(systemName: on ? "heart.fill" : "heart")
+                .font(.system(size: size * 0.48, weight: .semibold))
+                .foregroundStyle(on ? Color.pink : .white)
+                .frame(width: size, height: size)
+                .background(.black.opacity(on ? 0.12 : 0.35), in: .circle)
+                .background(.ultraThinMaterial, in: .circle)
+                .overlay(Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1))
+                .scaleEffect(on ? 1.08 : 1)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .help(on ? "取消收藏" : "收藏")
+        .accessibilityLabel(on ? "取消收藏" : "收藏")
+    }
+}
+
+/// A row of pill-shaped tabs.
+struct PillTabs: View {
+    struct Item { var title: String; var symbol: String? = nil }
+    var items: [Item]
+    @Binding var selection: Int
+    var glass = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                tab(item, selected: index == selection) { selection = index }
+            }
+        }
+        .padding(3)
+        .background(glass ? AnyShapeStyle(.white.opacity(0.14)) : AnyShapeStyle(.quaternary.opacity(0.7)), in: .capsule)
+        .animation(.snappy(duration: 0.2), value: selection)
+    }
+
+    private func tab(_ item: Item, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let symbol = item.symbol { Image(systemName: symbol).font(.system(size: 10)).foregroundStyle(selected ? Color.pink : .secondary) }
+                Text(item.title).font(.system(size: 12, weight: selected ? .semibold : .regular))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .foregroundStyle(selected ? Color.primary : .secondary)
+            .background {
+                if selected {
+                    Capsule().fill(glass ? AnyShapeStyle(.white.opacity(0.35)) : AnyShapeStyle(.background))
+                        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                }
+            }
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// "All | Favourites" above the list.
+struct FavoritesTabs: View {
+    @Binding var favoritesOnly: Bool
+    var count: Int
+    var glass = false
+
+    var body: some View {
+        PillTabs(items: [.init(title: "全部"), .init(title: count > 0 ? "收藏 \(count)" : "收藏", symbol: "heart.fill")],
+                 selection: Binding(get: { favoritesOnly ? 1 : 0 }, set: { favoritesOnly = $0 == 1 }), glass: glass)
+    }
+}
+
+/// "Uploaded | Daily".
+struct SourceTabs: View {
+    @Binding var source: WardrobeSource
+    var glass = false
+
+    var body: some View {
+        PillTabs(items: [.init(title: "本地"), .init(title: "每日")],
+                 selection: Binding(get: { source == .local ? 0 : 1 }, set: { source = $0 == 0 ? .local : .daily }), glass: glass)
+    }
+}
+
 struct LookCard: View {
     let store: LookStore
     let look: Look
@@ -44,6 +133,16 @@ struct LookCard: View {
     }
 
     private var portrait: some View {
+        ZStack(alignment: .top) {
+            card
+            // Sits on the picture's upper right edge; the picture itself is 96 points wide.
+            FavoriteHeart(store: store, look: look)
+                .frame(width: 96, height: 96, alignment: .topLeading)
+                .offset(x: 70, y: 0)
+        }
+    }
+
+    private var card: some View {
         AvatarCard(title: look.id == store.looks.first?.id ? "\(look.title) · 最新" : look.title,
                    selected: selected, action: pick) {
             Color.white

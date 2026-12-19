@@ -3,7 +3,6 @@ import SwiftUI
 /// Once daily looks are loading, this tab is their gallery; until then it offers local outfits.
 struct WardrobeSettings: View {
     let model: AppModel
-    @State private var error = ""
     @State private var showConnection = false
     @State private var pulled = false
     @State private var viewing: Look?
@@ -17,20 +16,21 @@ struct WardrobeSettings: View {
             // Lazy, so older looks are only fetched once the bottom is scrolled to.
             LazyVStack(alignment: .leading, spacing: 10) {
                 quickKey
-                if looks.isReady {
+                sourcePicker
+                if model.settings.prefs.wardrobeSource == .local {
+                    LocalWardrobe(model: model)
+                } else if looks.isReady {
                     gallery
                 } else {
                     title("每日形象")
                     box { connection }
-                    title("本地形象").padding(.top, 10)
-                    box { local }
                 }
             }
             .padding(20)
         }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
             // Pulling down past the top reloads.
-            if offset < -50, !pulled {
+            if offset < -50, !pulled, model.settings.prefs.wardrobeSource == .daily {
                 pulled = true
                 Task { await looks.refresh() }
             } else if offset > -5 {
@@ -41,6 +41,17 @@ struct WardrobeSettings: View {
         .sheet(item: $viewing) { look in
             LookVideos(store: looks, look: look) { choose(look) }
         }
+    }
+
+    /// Uploaded outfits or the gateway's daily looks.
+    @ViewBuilder private var sourcePicker: some View {
+        @Bindable var settings = model.settings
+        Picker("", selection: $settings.prefs.wardrobeSource) {
+            ForEach(WardrobeSource.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .padding(.bottom, 4)
     }
 
     // MARK: Quick wardrobe
@@ -99,8 +110,10 @@ struct WardrobeSettings: View {
     }
 
     @ViewBuilder private var gallery: some View {
-        HStack(alignment: .firstTextBaseline) {
+        @Bindable var settings = model.settings
+        HStack(alignment: .center, spacing: 10) {
             title("形象库")
+            FavoritesTabs(favoritesOnly: $settings.prefs.wardrobeFavoritesOnly, count: looks.favoriteCount)
             Text(status)
                 .font(.caption)
                 .foregroundStyle(looks.error == nil ? Color.secondary : .red)
@@ -116,10 +129,21 @@ struct WardrobeSettings: View {
         }
         if inUse { clipOptions }
         box {
-            LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(looks.looks) { look in
-                    LookCard(store: looks, look: look, selected: inUse && look.id == looks.activeID,
-                             pick: { choose(look) }, showVideos: { viewing = look })
+            let shown = looks.listed(favoritesOnly: settings.prefs.wardrobeFavoritesOnly)
+            if shown.isEmpty {
+                VStack(spacing: 6) {
+                    Image(systemName: "heart").font(.title2).foregroundStyle(.secondary)
+                    Text("还没有收藏的形象").font(.callout)
+                    Text("在“全部”里点形象右上角的爱心，它就会出现在这里。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, minHeight: 120)
+            } else {
+                LazyVGrid(columns: columns, spacing: 18) {
+                    ForEach(shown) { look in
+                        LookCard(store: looks, look: look, selected: inUse && look.id == looks.activeID,
+                                 pick: { choose(look) }, showVideos: { viewing = look })
+                    }
                 }
             }
         }
@@ -178,53 +202,6 @@ struct WardrobeSettings: View {
         }
     }
 
-    // MARK: Local outfits
-
-    @ViewBuilder private var local: some View {
-        let prefs = model.settings.prefs
-        let selected = model.avatars.outfit(prefs.outfitID)
-        VStack(alignment: .leading, spacing: 14) {
-            LazyVGrid(columns: columns, spacing: 18) {
-                ForEach(model.avatars.outfits) { outfit in
-                    AvatarCard(title: outfit.name, selected: prefs.outfitID == outfit.id) {
-                        model.settings.prefs.outfitID = outfit.id
-                    } picture: {
-                        AvatarView(url: model.avatars.mediaURL(outfit, speaking: false))
-                            .allowsHitTesting(false)
-                    }
-                }
-                AvatarCard(title: "添加形象", selected: false, action: add) {
-                    Image(systemName: "plus")
-                        .font(.title)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(.quaternary)
-                }
-            }
-            if prefs.outfitID == selected.id, !selected.isBuiltIn {
-                Divider()
-                TextField("名称", text: Binding(
-                    get: { selected.name },
-                    set: { model.avatars.rename(selected.id, to: $0) }))
-                HStack {
-                    Text(selected.speakingFile == nil ? "说话时：沿用待机画面" : "说话时：使用单独的视频/图片")
-                    Spacer()
-                    Button("选择说话素材…") { chooseSpeaking(selected.id) }
-                    if selected.speakingFile != nil {
-                        Button("清除") { attempt { try model.avatars.setSpeakingMedia(nil, for: selected.id) } }
-                    }
-                }
-                Button("删除这个形象", role: .destructive) {
-                    model.avatars.delete(selected.id)
-                    model.settings.prefs.outfitID = Outfit.builtInID
-                }
-            }
-            Text("支持短视频、图片和 GIF，画面会裁成圆形。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if !error.isEmpty { Text(error).foregroundStyle(.red) }
-        }
-    }
-
     // MARK: Pieces
 
     /// Matches the headers and cards of the grouped forms on the other tabs.
@@ -237,24 +214,5 @@ struct WardrobeSettings: View {
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.quaternary.opacity(0.35), in: .rect(cornerRadius: 12))
-    }
-
-    private func add() {
-        guard let url = AvatarLibrary.pickMedia() else { return }
-        attempt { model.settings.prefs.outfitID = try model.avatars.addOutfit(from: url).id }
-    }
-
-    private func chooseSpeaking(_ id: String) {
-        guard let url = AvatarLibrary.pickMedia() else { return }
-        attempt { try model.avatars.setSpeakingMedia(url, for: id) }
-    }
-
-    private func attempt(_ work: () throws -> Void) {
-        do {
-            try work()
-            error = ""
-        } catch {
-            self.error = "导入失败：\(error.localizedDescription)"
-        }
     }
 }

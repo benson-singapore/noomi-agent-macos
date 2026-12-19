@@ -162,6 +162,8 @@ final class LookStore {
     private(set) var note: String?
     private var skipped = 0
     private var used: [Int: Date] = [:]
+    /// Looks the user has hearted; they are kept across refreshes and restarts.
+    private(set) var favorites: Set<Int> = []
     /// How many looks keep their videos on disk.
     static let keptLooks = 7
 
@@ -173,6 +175,7 @@ final class LookStore {
         var nextOffset: Int
         /// When each look's videos were last put on, so the longest-unused can be dropped.
         var used: [Int: Date]?
+        var favorites: [Int]?
     }
 
     init(settings: AppSettings) {
@@ -185,6 +188,7 @@ final class LookStore {
             lastRefresh = saved.lastRefresh
             nextOffset = saved.nextOffset
             used = saved.used ?? [:]
+            favorites = Set(saved.favorites ?? [])
             if looks.count != saved.looks.count {
                 // An older format: start over from the newest page.
                 nextOffset = 0
@@ -198,6 +202,20 @@ final class LookStore {
             }
         }
     }
+
+    func isFavorite(_ look: Look) -> Bool { favorites.contains(look.id) }
+
+    func toggleFavorite(_ look: Look) {
+        if favorites.contains(look.id) { favorites.remove(look.id) } else { favorites.insert(look.id) }
+        save()
+    }
+
+    /// The looks to list: all of them, or only the hearted ones.
+    func listed(favoritesOnly: Bool) -> [Look] {
+        favoritesOnly ? looks.filter { favorites.contains($0.id) } : looks
+    }
+
+    var favoriteCount: Int { looks.filter { favorites.contains($0.id) }.count }
 
     var isConfigured: Bool { !settings.looksAPIKey.isEmpty && !settings.prefs.looksURL.isEmpty }
     var active: Look? { looks.first { $0.id == activeID } }
@@ -553,7 +571,8 @@ final class LookStore {
 
     private func save() {
         let saved = Saved(looks: looks, activeID: activeID, pickedAt: pickedAt,
-                          lastRefresh: lastRefresh, nextOffset: nextOffset, used: used)
+                          lastRefresh: lastRefresh, nextOffset: nextOffset, used: used,
+                          favorites: favorites.sorted())
         if let data = try? JSONEncoder().encode(saved) {
             try? data.write(to: indexURL, options: .atomic)
         }

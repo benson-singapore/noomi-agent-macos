@@ -3,8 +3,10 @@ import SwiftUI
 
 /// Version information: this app's version and build, and the macOS it is running on.
 struct AboutSettings: View {
+    let updates: ReleaseUpdates
+    let checkForUpdates: () -> Void
     private let info = Bundle.main.infoDictionary ?? [:]
-    private var version: String { info["CFBundleShortVersionString"] as? String ?? "—" }
+    private var version: String { ReleaseUpdates.currentVersion ?? "—" }
     private var build: String { info["CFBundleVersion"] as? String ?? "—" }
     private var minimumSystem: String { info["LSMinimumSystemVersion"] as? String ?? "—" }
 
@@ -32,6 +34,19 @@ struct AboutSettings: View {
                         Text("Noomi").font(.title2.weight(.semibold))
                         Text("版本 \(version)（\(build)）").foregroundStyle(.secondary)
                     }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 5) {
+                        HStack(spacing: 8) {
+                            Button("检查版本", action: checkForUpdates)
+                                .disabled(updates.status == .checking)
+                            Button("下载应用") {
+                                NSWorkspace.shared.open(updates.availableRelease?.page ?? ReleaseUpdates.releasesPage)
+                            }
+                        }
+                        updateStatus
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(.vertical, 4)
             }
@@ -55,5 +70,22 @@ struct AboutSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    @ViewBuilder private var updateStatus: some View {
+        switch updates.status {
+        case .idle:
+            EmptyView()
+        case .checking:
+            Text("正在检查版本…")
+        case .complete:
+            if let release = updates.availableRelease {
+                Text("发现新版本 \(release.tag)")
+            } else {
+                Text("当前已是最新版本")
+            }
+        case .failed:
+            Text("检查失败，请稍后重试")
+        }
     }
 }

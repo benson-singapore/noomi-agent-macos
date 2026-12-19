@@ -16,6 +16,7 @@ final class WindowManager {
             SettingsTabs(model: model)
         }
         windows["settings"]?.toolbarStyle = .preference
+        (windows["settings"]?.contentViewController as? SettingsTabs)?.checkForUpdates()
     }
 
     func showWardrobe() {

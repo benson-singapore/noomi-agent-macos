@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct HistoryView: View {
@@ -108,7 +109,13 @@ private struct MessageRow: View {
             VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
                 VStack(alignment: .leading, spacing: 6) {
                     if !message.text.isEmpty {
-                        Text(Markdown.render(message.text)).textSelection(.enabled)
+                        Text(Markdown.render(message.text))
+                            .contextMenu {
+                                Button("复制", systemImage: "doc.on.doc") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(message.text, forType: .string)
+                                }
+                            }
                     }
                     if let media = message.media, !media.isEmpty {
                         MediaStrip(model: model, items: media, side: 180)

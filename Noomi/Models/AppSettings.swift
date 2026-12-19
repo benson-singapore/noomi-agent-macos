@@ -103,7 +103,7 @@ struct Preferences: Codable {
     var wardrobeKeyModifiers: Int = controlKey
     var wardrobeKeyLabel = "⌃B"
 
-    var llmKind = LLMKind.hermes
+    var llmKind = LLMKind.openAI
     var llmBaseURL = "http://127.0.0.1:8642"
     /// Where files that exist only on the server can be fetched; `{path}` stands for the file's path.
     var mediaBaseURL = ""

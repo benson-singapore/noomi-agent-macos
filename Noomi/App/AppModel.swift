@@ -159,6 +159,7 @@ final class AppModel {
         let path = NSString(string: item.source).expandingTildeInPath
         if FileManager.default.isReadableFile(atPath: path) { return .ready(URL(fileURLWithPath: path)) }
         if let done = downloads[item.source], FileManager.default.fileExists(atPath: done.path) { return .ready(done) }
+        guard settings.prefs.llmKind == .hermes else { return .unavailable("找不到媒体文件：\(item.source)") }
         guard let url = MediaStore.remoteURL(forServerPath: item.source, template: settings.prefs.mediaBaseURL)
         else {
             return .unavailable("这个文件在服务器上（\(item.source)），Hermes 的聊天接口不会把文件传过来。请在服务器上运行 tools/noomi-media-server.py，再到 设置 → AI 模型 → “媒体文件地址”填入 http://服务器地址:8650/{path}。")

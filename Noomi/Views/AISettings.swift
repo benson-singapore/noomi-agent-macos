@@ -8,6 +8,7 @@ struct AISettings: View {
 
     var body: some View {
         @Bindable var settings = model.settings
+        let client = LLMClient(prefs: settings.prefs, apiKey: settings.llmAPIKey)
         Form {
             Section("接口") {
                 Picker("类型", selection: $settings.prefs.llmKind) {
@@ -15,15 +16,14 @@ struct AISettings: View {
                 }
                 TextField("地址", text: $settings.prefs.llmBaseURL, prompt: Text("http://127.0.0.1:8642"))
                 SecureField("API Key", text: $settings.llmAPIKey, prompt: Text("保存在钥匙串"))
-                TextField("媒体文件地址", text: $settings.prefs.mediaBaseURL,
-                          prompt: Text("可选，如 http://主机:8650/{path}"))
                 if settings.prefs.llmKind == .hermes {
+                    TextField("媒体文件地址", text: $settings.prefs.mediaBaseURL,
+                              prompt: Text("可选，如 http://主机:8650/{path}"))
                     TextField("Provider", text: $settings.prefs.llmProvider,
                               prompt: Text("指定模型时必填，如 opencode-go"))
                 }
                 HStack {
                     TextField("模型", text: $settings.prefs.llmModel, prompt: Text("留空使用服务端默认"))
-                    // Hermes lists its own aliases here, not the provider's models.
                     if settings.prefs.llmKind == .openAI, !models.isEmpty {
                         Menu("选择") {
                             ForEach(models, id: \.self) { name in
@@ -60,6 +60,20 @@ struct AISettings: View {
             }
         }
         .formStyle(.grouped)
+        .task(id: [client.kind.rawValue, client.baseURL, client.apiKey]) {
+            guard !Task.isCancelled else { return }
+            models = []
+            guard client.kind == .openAI else { return }
+
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+                let availableModels = try await client.models()
+                try Task.checkCancellation()
+                models = availableModels
+            } catch {
+                // Model IDs can still be entered manually when discovery is unavailable.
+            }
+        }
     }
 
     /// Sends one real message, so the key, provider and model are all exercised.
@@ -69,7 +83,6 @@ struct AISettings: View {
         status = ""
         Task {
             do {
-                models = try await client.models()
                 var reply = ""
                 let question = ChatMessage(role: .user, text: "请问你当前使用的模型是什么？一句话回答。")
                 for try await event in client.stream(messages: [question], persona: "",

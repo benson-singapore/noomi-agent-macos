@@ -58,6 +58,7 @@ struct VoiceList: View {
         VStack(spacing: 0) {
             TextField("搜索名称或 ID，回车选第一个", text: $query)
                 .textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.leading)
                 .focused($searching)
                 .onSubmit {
                     if let first = matches.first { onPick(first.id) }

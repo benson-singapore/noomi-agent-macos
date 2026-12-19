@@ -70,7 +70,7 @@ final class ChatStore {
         sessions[index].messages.insert(message, at: position)
         sessions[index].updatedAt = Date()
         if sessions[index].title == "新会话", message.role == .user {
-            sessions[index].title = String(message.text.prefix(24))
+            sessions[index].title = message.text.isEmpty ? "图片对话" : String(message.text.prefix(24))
         }
         sessions.insert(sessions.remove(at: index), at: 0)
         save()

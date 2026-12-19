@@ -530,30 +530,33 @@ final class AppModel {
     // MARK: Pictures in a message
 
     var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
+    var remainingImageSlots: Int { Attachments.limit - attachments.count }
 
     /// Adds what is on the pasteboard if it holds pictures; false means it was ordinary text.
     @discardableResult
     func attachFromPasteboard(_ pasteboard: NSPasteboard = .general) -> Bool {
         guard Attachments.hasImage(pasteboard) else { return false }
-        add(Attachments.items(from: pasteboard))
+        let items = Attachments.items(from: pasteboard, remaining: remainingImageSlots)
+        attachments.append(contentsOf: items)
         return true
     }
 
     func attach(fileURLs: [URL]) {
-        add(fileURLs.compactMap(Attachments.store(fileURL:)))
+        let items = Attachments.store(fileURLs: fileURLs, remaining: remainingImageSlots)
+        attachments.append(contentsOf: items)
     }
 
     func attach(data: Data) {
-        if let item = Attachments.store(data: data) { add([item]) }
-    }
-
-    private func add(_ items: [MediaItem]) {
-        guard !items.isEmpty else { return }
-        attachments = Array((attachments + items).prefix(Attachments.limit))
+        guard remainingImageSlots > 0, let item = Attachments.store(data: data) else { return }
+        attachments.append(item)
     }
 
     func removeAttachment(_ id: UUID) {
-        attachments.removeAll { $0.id == id }
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        // Only the draft's private JPEG copy is discarded, never the original image.
+        let item = attachments.remove(at: index)
+        let copy = Attachments.directory.appendingPathComponent(item.name)
+        if copy.path == item.source { try? FileManager.default.removeItem(at: copy) }
     }
 
     func pickImages() {

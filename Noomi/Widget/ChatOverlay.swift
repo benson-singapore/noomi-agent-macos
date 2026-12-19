@@ -334,6 +334,7 @@ private struct InputCard: View {
             HStack(spacing: 12) {
                 Menu {
                     Button("添加图片…", systemImage: "photo") { model.pickImages() }
+                        .disabled(model.remainingImageSlots == 0)
                     Button("新会话", systemImage: "square.and.pencil") { model.newSession() }
                 } label: {
                     Image(systemName: "plus").font(.system(size: 16, weight: .regular))
@@ -593,12 +594,17 @@ private struct ImageDrop: ViewModifier {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .strokeBorder(Color.pink, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                         .background(Color.pink.opacity(0.08), in: .rect(cornerRadius: 20, style: .continuous))
-                        .overlay { Label("松手添加图片", systemImage: "photo.badge.plus").font(.callout).foregroundStyle(.pink) }
+                        .overlay {
+                            Label(model.remainingImageSlots > 0 ? "松手添加图片" : "每条消息最多 \(Attachments.limit) 张图片",
+                                  systemImage: "photo.badge.plus")
+                                .font(.callout).foregroundStyle(.pink)
+                        }
                         .allowsHitTesting(false)
                 }
             }
             .animation(.snappy(duration: 0.15), value: targeted)
             .onDrop(of: [.fileURL, .image], isTargeted: $targeted) { providers in
+                guard model.remainingImageSlots > 0 else { return false }
                 var taken = false
                 for provider in providers {
                     if provider.hasItemConformingToTypeIdentifier("public.file-url") {

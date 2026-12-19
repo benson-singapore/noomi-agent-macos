@@ -66,6 +66,9 @@ final class WidgetController: NSObject {
         expandedCardHeight = prefs.richExpandedHeight
         super.init()
         model.openWebPanel = { [weak self] in self?.toggleWebPanel($0) }
+        model.openHistory = { [windows] in windows.showHistory() }
+        model.openSettings = { [windows] in windows.showSettings() }
+        model.openWardrobe = { [weak self] in self?.wardrobe.open() }
         web.anchor = { [weak self] in (self?.lastBody ?? .zero, self?.lastScreen ?? .zero) }
         buildPanels()
         observe()
@@ -189,7 +192,7 @@ final class WidgetController: NSObject {
         }
         let gap = 10 * scale
         let width = ChatOverlay.barWidth(scale: scale)
-        let size = CGSize(width: width + 2 * padding, height: 200 * scale)
+        let size = CGSize(width: width + 2 * padding, height: 200 * scale + ChatOverlay.slashHeight(rows: model.slashRows))
         layout.onRight = body.minX - gap - width < screen.minX
         let x = layout.onRight ? body.maxX + gap - padding : body.minX - gap - width - padding
         // The one-line bar is centred on the character; longer drafts grow upwards.
@@ -203,7 +206,8 @@ final class WidgetController: NSObject {
         let width = (panelExpanded ? expandedCardWidth : cardWidth) + 2 * padding
         let screen = (NSScreen.screens.first { $0.frame.contains(richAnchor) } ?? NSScreen.main)?.visibleFrame ?? .zero
         let pictures: CGFloat = model.attachments.isEmpty ? 0 : ChatOverlay.attachmentRow
-        let wanted = (panelExpanded ? expandedCardHeight : ChatOverlay.collapsedHeight + pictures) + 2 * padding
+        let menu = ChatOverlay.slashHeight(rows: model.slashRows)
+        let wanted = (panelExpanded ? expandedCardHeight : ChatOverlay.collapsedHeight + pictures + menu) + 2 * padding
         let inset: CGFloat = 6
         var y = max(richAnchor.y, screen.minY - padding + inset)
         let height = min(wanted, max(240, screen.maxY - y))
@@ -349,6 +353,7 @@ final class WidgetController: NSObject {
             _ = model.inputStyle
             // The card makes room for the pictures waiting to be sent.
             _ = model.attachments.isEmpty
+            _ = model.slashRows
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 self?.observe()

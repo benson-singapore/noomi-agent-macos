@@ -49,6 +49,12 @@ final class AppModel {
         }
     }
     var draft = ""
+    /// Which row of the slash menu is lit.
+    var slashSelection = 0
+    /// Set by the app: open the chat history, the quick wardrobe, the settings.
+    @ObservationIgnored var openHistory: (() -> Void)?
+    @ObservationIgnored var openWardrobe: (() -> Void)?
+    @ObservationIgnored var openSettings: (() -> Void)?
     /// Pictures waiting to go out with the next message.
     private(set) var attachments: [MediaItem] = []
     /// The conversation is showing above the input.
@@ -429,6 +435,97 @@ final class AppModel {
         say(on ? "好～全屏的应用上我也会陪着你。" : "知道啦，全屏的时候我先躲起来，回到桌面再找你。")
     }
 
+    // MARK: Slash commands
+
+    /// The commands offered for what is being typed; empty when the draft is not a command.
+    var slashMatches: [SlashCommand] {
+        guard let input = SlashCommands.parse(draft) else { return [] }
+        return SlashCommands.matches(input, clock: pomodoro)
+    }
+
+    var slashVisible: Bool { !slashMatches.isEmpty }
+
+    /// How many rows the menu shows, which the windows make room for.
+    var slashRows: Int { min(5, slashMatches.count) }
+
+    var selectedSlash: SlashCommand? {
+        let list = slashMatches
+        return list.isEmpty ? nil : list[min(max(0, slashSelection), list.count - 1)]
+    }
+
+    func moveSlash(_ step: Int) -> Bool {
+        let count = slashMatches.count
+        guard count > 0 else { return false }
+        slashSelection = (min(max(0, slashSelection), count - 1) + step + count) % count
+        return true
+    }
+
+    /// Tab: completes the word, ready for arguments.
+    func completeSlash() -> Bool {
+        guard let command = selectedSlash else { return false }
+        draft = "/" + command.name + " "
+        return true
+    }
+
+    /// Runs the lit command, or the one given, with whatever was typed after its name.
+    @discardableResult
+    func runSlash(_ chosen: SlashCommand? = nil) -> Bool {
+        guard let input = SlashCommands.parse(draft), let command = chosen ?? selectedSlash else { return false }
+        let typed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        slashSelection = 0
+        touch()
+        let args = input.args
+        let shown = typed.hasPrefix("/" + command.name) || input.hasArgs ? typed : "/" + command.name
+        func say(_ answer: String?) { if let answer { localExchange(question: shown, answer: answer) } }
+        switch command.id {
+        case "focus":
+            say(pomodoro.execute(.start(minutes: Self.slashMinutes(args).map { min(max($0, 1), 180) },
+                                        task: Self.slashTask(args))))
+        case "break":
+            say(pomodoro.execute(.startBreak(minutes: Self.slashMinutes(args).map { min(max($0, 1), 60) },
+                                             long: args.contains("长") ? true : args.contains("短") ? false : nil)))
+        case "pause": say(pomodoro.execute(.pause))
+        case "resume": say(pomodoro.execute(.resume))
+        case "next": say(pomodoro.isAwaiting ? pomodoro.execute(.next) : pomodoro.execute(.skip))
+        case "skip": say(pomodoro.execute(.skip))
+        case "end": say(pomodoro.execute(.stop))
+        case "progress": say(pomodoro.execute(.status))
+        case "new": newSession()
+        case "stop": stop()
+        case "wardrobe": openWardrobe?()
+        case "history": openHistory?()
+        case "settings": openSettings?()
+        case "help":
+            let lines = SlashCommands.ordered(for: pomodoro).map { "/\($0.name) · \($0.title)" }
+            localExchange(question: shown, answer: "可以用这些命令：\n" + lines.joined(separator: "\n"), speak: false)
+        default: return false
+        }
+        return true
+    }
+
+    /// A bare number means minutes: "/focus 45"; "半小时" and "1h" work too.
+    private static func slashMinutes(_ args: String) -> Int? {
+        if let regex = try? NSRegularExpression(pattern: #"^\s*([0-9]+)(?![0-9.]*\s*(?:小时|钟头|h))"#),
+           let match = regex.firstMatch(in: args, range: NSRange(args.startIndex..., in: args)),
+           let range = Range(match.range(at: 1), in: args), let value = Int(args[range]), value > 0 {
+            return value
+        }
+        return PomodoroIntent.minutes(in: args)
+    }
+
+    /// "45 写周报" → "写周报"; the minutes are read separately.
+    private static func slashTask(_ args: String) -> String? {
+        var rest = args
+        if let regex = try? NSRegularExpression(pattern: #"[0-9一二两三四五六七八九十百半]+\s*(?:个)?\s*(?:小时|钟头|分钟|分|min|h)?"#),
+           let match = regex.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)), match.range.location == 0,
+           let range = Range(match.range, in: rest) {
+            rest.removeSubrange(range)
+        }
+        let job = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+        return job.isEmpty ? nil : String(job.prefix(20))
+    }
+
     // MARK: Pictures in a message
 
     var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
@@ -468,18 +565,18 @@ final class AppModel {
     }
 
     /// A question the app answers itself: it joins the history like any other exchange.
-    private func localExchange(question: String, answer: String) {
+    private func localExchange(question: String, answer: String, speak: Bool = true) {
         let sessionID = chats.currentID
         chats.append(ChatMessage(role: .user, text: question), to: sessionID)
         chats.append(ChatMessage(role: .assistant, text: answer), to: sessionID)
         let queued = isGenerating || tts.isBusy
         if queued {
             turns.append(Turn(bubble: Bubble(text: answer), done: true))
-            if settings.prefs.autoSpeak { tts.enqueue(answer) }
+            if speak, settings.prefs.autoSpeak { tts.enqueue(answer) }
         } else {
             turns = [Turn(bubble: Bubble(text: answer), done: true)]
             bubbleAge = 0
-            if settings.prefs.autoSpeak { tts.speak(answer) }
+            if speak, settings.prefs.autoSpeak { tts.speak(answer) }
         }
     }
 

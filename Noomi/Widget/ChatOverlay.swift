@@ -19,6 +19,9 @@ struct ChatOverlay: View {
     static let collapsedHeight: CGFloat = 220
     /// Height of the row of pictures waiting to be sent.
     static let attachmentRow: CGFloat = 64
+    static let slashRow: CGFloat = 40
+    /// Room for the command menu above the input.
+    static func slashHeight(rows: Int) -> CGFloat { rows > 0 ? CGFloat(rows) * slashRow + 14 : 0 }
     static let expandedHeight: CGFloat = 500
     static func width(scale: CGFloat) -> CGFloat { min(420, max(250, 300 * scale)) }
     /// Roughly how tall the folded card is, to centre it on the pointer.
@@ -66,6 +69,7 @@ private struct InputBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            SlashMenu(model: model)
             AttachmentStrip(model: model)
         HStack(alignment: .bottom, spacing: 8) {
             TextField("和 \(model.settings.prefs.name) 说点什么…", text: $model.draft, axis: .vertical)
@@ -74,7 +78,7 @@ private struct InputBar: View {
                 .lineLimit(1...5)
                 .focused($focused)
                 .onSubmit(submit)
-                .onExitCommand(perform: onClose)
+                .slashKeys(model: model, onClose: onClose)
                 .padding(.vertical, 5)
             Button {
                 if showsStop { model.stop() } else { submit() }
@@ -108,6 +112,10 @@ private struct InputBar: View {
     }
 
     private func submit() {
+        if model.slashVisible {
+            if model.runSlash() { onClose() }
+            return
+        }
         let text = model.draft
         guard model.canSend else { return }
         model.draft = ""
@@ -313,6 +321,7 @@ private struct InputCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            SlashMenu(model: model)
             AttachmentStrip(model: model)
             TextField("发消息", text: $model.draft, axis: .vertical)
                 .textFieldStyle(.plain)
@@ -320,7 +329,7 @@ private struct InputCard: View {
                 .lineLimit(1...5)
                 .focused($focused)
                 .onSubmit(submit)
-                .onExitCommand(perform: onClose)
+                .slashKeys(model: model, onClose: onClose)
                 .frame(minHeight: 20, alignment: .top)
             HStack(spacing: 12) {
                 Menu {
@@ -385,6 +394,10 @@ private struct InputCard: View {
     }
 
     private func submit() {
+        if model.slashVisible {
+            if model.runSlash(), !model.chatExpanded { onClose() }
+            return
+        }
         let text = model.draft
         guard hasText else { return }
         model.draft = ""
@@ -604,5 +617,77 @@ private struct ImageDrop: ViewModifier {
                 }
                 return taken
             }
+    }
+}
+
+// MARK: Slash commands
+
+extension View {
+    /// ↑ ↓ choose, Tab completes, Esc empties the command first and only then closes the input.
+    fileprivate func slashKeys(model: AppModel, onClose: @escaping () -> Void) -> some View {
+        self
+            .onKeyPress(.upArrow) { model.moveSlash(-1) ? .handled : .ignored }
+            .onKeyPress(.downArrow) { model.moveSlash(1) ? .handled : .ignored }
+            .onKeyPress(.tab) { model.completeSlash() ? .handled : .ignored }
+            .onChange(of: model.draft) { model.slashSelection = 0 }
+            .onExitCommand {
+                if model.slashVisible { model.draft = "" } else { onClose() }
+            }
+    }
+}
+
+/// The list that opens above the input when the message starts with "/".
+private struct SlashMenu: View {
+    @Bindable var model: AppModel
+
+    var body: some View {
+        let commands = model.slashMatches
+        if !commands.isEmpty {
+            ScrollViewReader { proxy in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 2) {
+                        ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
+                            row(command, selected: index == min(model.slashSelection, commands.count - 1))
+                                .id(command.id)
+                                .onHover { if $0 { model.slashSelection = index } }
+                                .onTapGesture { model.runSlash(command) }
+                        }
+                    }
+                }
+                .frame(height: CGFloat(min(5, commands.count)) * ChatOverlay.slashRow)
+                .onChange(of: model.slashSelection) { _, new in
+                    if commands.indices.contains(new) { withAnimation(.snappy(duration: 0.12)) { proxy.scrollTo(commands[new].id) } }
+                }
+            }
+            .padding(.bottom, 4)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        }
+    }
+
+    private func row(_ command: SlashCommand, selected: Bool) -> some View {
+        HStack(spacing: 10) {
+            Text(command.icon)
+                .font(.system(size: 15))
+                .frame(width: 30, height: 30)
+                .background(.white.opacity(0.55), in: .circle)
+                .overlay(Circle().strokeBorder(.white.opacity(0.8), lineWidth: 1))
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 6) {
+                    Text("/" + command.name).font(.system(size: 13, weight: .semibold))
+                    Text(command.aliases.prefix(2).map { "/" + $0 }.joined(separator: " "))
+                        .font(.system(size: 10)).foregroundStyle(.tertiary)
+                }
+                Text(command.usage.map { "\(command.title) · \($0)" } ?? command.title)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if selected { Image(systemName: "return").font(.system(size: 10)).foregroundStyle(.secondary) }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: ChatOverlay.slashRow - 2)
+        .background(selected ? AnyShapeStyle(.pink.opacity(0.18)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 12, style: .continuous))
+        .contentShape(.rect)
     }
 }

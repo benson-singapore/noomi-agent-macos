@@ -349,7 +349,13 @@ final class Pomodoro {
 
     /// Handles a chat message that is a clock command; nil leaves it to the model.
     func respond(to text: String) -> String? {
-        guard let model, let command = PomodoroIntent.parse(text, active: isActive, paused: paused, awaiting: isAwaiting) else { return nil }
+        guard let command = PomodoroIntent.parse(text, active: isActive, paused: paused, awaiting: isAwaiting) else { return nil }
+        return execute(command)
+    }
+
+    /// Carries out a command, whether it came from a sentence or a slash command, and says what happened.
+    func execute(_ command: PomodoroCommand) -> String? {
+        guard let model else { return nil }
         let prefs = model.settings.prefs
         let name = prefs.name
         switch command {

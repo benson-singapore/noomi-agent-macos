@@ -1,105 +1,118 @@
 <div align="center">
 
-<img src="docs/images/logo.png" width="104" alt="Noomi 应用图标">
+<a href="https://noomi.benson.in.net/">
+  <img src="docs/images/logo.png" width="104" alt="Noomi 官网">
+</a>
 
 # Noomi
 
 **住在 Mac 桌面的 AI 小伙伴**
 
-点一下头像，聊两句、发张截图，或者听她把回复念给你。<br>
-准备开工时，发一句「专注 25 分钟写周报」，她就在灵动岛上替你守着时间。
+粘贴一张截图，听 Noomi 把答案念给你。<br>
+说一句「专注 25 分钟写周报」，她就会在灵动岛上替你计时。
 
-**[下载 Mac 版](https://github.com/benson-singapore/noomi-agent-macos/releases)** · **[观看 51 秒有声宣传片](./Noomi-宣传片.mp4?raw=true)** · **[快速开始](#快速开始)**
+A native macOS AI companion for screenshot chat, spoken replies and Pomodoro sessions.
 
-适用于 Apple Silicon Mac · macOS 27 及以上
+**[官网](https://noomi.benson.in.net/)** · **[下载 Mac 版](https://github.com/benson-singapore/noomi-agent-macos/releases/latest)** · **[互动体验](https://noomi.benson.in.net/#play)** · **[快速开始](#快速开始)**
 
-<a href="./Noomi-宣传片.mp4?raw=true">
-  <img src="docs/images/noomi-preview.gif" width="672" alt="Noomi 实机演示：桌面聊天、语音回复、灵动岛番茄钟和快速换装">
+<sub>Apple Silicon · macOS 27+ · SwiftUI &amp; AppKit</sub>
+
+<a href="https://noomi.benson.in.net/#film">
+  <img src="docs/images/noomi-preview.gif" width="672" alt="Noomi 实机演示，展示截图对话、语音回复、灵动岛计时和快速换装">
 </a>
+<br>
+<sub><a href="https://noomi.benson.in.net/#film">观看 51 秒有声演示</a> · <a href="./Noomi-宣传片.mp4?raw=true">下载原片</a></sub>
 
 </div>
 
-## 点开头像就能聊
-
-Noomi 平时待在桌面角落。点头像打开输入条，或按 `⌃Space` 在鼠标旁打开聊天卡片。可以直接粘贴或拖入截图，也可以用 macOS 听写来输入。展开会话就能回看刚才聊过的内容。
-
-回复实时出现在气泡里，也可以边生成边朗读。可选 macOS 系统语音、OpenAI 兼容 TTS 或本地语音服务，音色、语速和聊天人设都能自定义。
-
-<p align="center">
-  <img src="website/media/card.png" width="520" alt="在桌面呼出的 Noomi 聊天卡片，包含图片附件、听写和发送按钮">
-</p>
-
-## 用灵动岛陪你专注
-
-在聊天里输入「专注 25 分钟写周报」或 `/focus 25 写周报`，倒计时就会显示在屏幕顶部的灵动岛和头像外圈。可以在灵动岛暂停或继续，到点会收到语音提醒和系统通知，准备好后再进入休息或下一轮。设置页可以查看最近 7 天的专注记录。
-
-番茄钟指令在 Mac 上执行，无需配置模型。 [查看番茄钟对话截图](website/media/history.png)
-
-## 给 Noomi 换套衣服
-
-她会挥手、比心，也会随着聊天和心情换动作。当前源码内置**西服、奶黄色毛衣、绿色针织衫**三套动态形象，每套有六段动作，打开应用就能试。
-
-在「换装」里可以导入自己的图片、GIF 或视频，给待机、说话和不同场景指定素材，也可以收藏喜欢的形象。想每天换一套，还可以接入每日形象服务。
-
-<p align="center">
-  <img src="docs/images/wardrobe.png" width="478" alt="Noomi 每日形象库，可选接入，可切换形象并查看动作视频">
-  <br><sub>每日形象库 · 可选接入</sub>
-</p>
-
-## 主动消息与网页面板
-
-- **主动打招呼**。一段时间没聊天，Noomi 会在灵动岛递来一句话，点一下就能听她念出来。可以设置免打扰时段，她也会在你专注时安静下来。
-- **常用网页随手打开**。把日记、待办或自己的朋友圈加到网页面板，为每个页面设一个快捷键。面板从头像旁弹出，并记住你调整过的大小。
-
 ## 快速开始
 
-1. 从 [GitHub Releases](https://github.com/benson-singapore/noomi-agent-macos/releases) 下载 DMG，将 `Noomi.app` 拖到「应用程序」，按发布说明完成首次打开。
-2. 从菜单栏或头像右键菜单打开「设置 → AI 模型」，选择接口类型，填入服务地址和 API Key。当前源码首次配置默认使用 **OpenAI 兼容接口**，已有设置会继续使用保存的类型。
-3. OpenAI 兼容接口会自动加载可用模型，也支持手动填写模型 ID。选好模型后点「测试对话」，然后点桌面头像开始聊天。
+从 [最新发布页](https://github.com/benson-singapore/noomi-agent-macos/releases/latest) 的 **Assets** 下载文件名以 `-arm64.dmg` 结尾的安装包，打开后把 `Noomi.app` 拖进「应用程序」。当前安装包使用 ad-hoc 签名，未经 Apple 公证。首次打开请按发布页的说明操作。
 
-使用 **Hermes API** 时，地址填到 `/v1` 之前，例如 `http://主机:8642/p/noomi`，API Key 使用 Hermes 的 `API_SERVER_KEY`。**媒体文件地址**仅在 Hermes 模式下使用。
+### 先试一分钟，不需要 API Key
 
-## 使用细节
+点桌面头像，输入 `/focus 1 写周报`。头像外圈会显示进度，屏幕顶部的灵动岛可以暂停或继续。一分钟后，点「休息」或输入 `/next` 开始休息。想换个形象，按 `⌃B` 就能试穿三套内置服装。
+
+### 接入 AI，聊聊一张截图
+
+1. 在菜单栏点 Noomi 图标，或右键桌面头像，打开「设置 → AI 模型」。
+2. 选择接口类型，按下表填写你自己的服务信息。
+3. 点「测试对话」。如果选择了支持图片输入的模型，收到回复后就可以按 `⌃Space` 呼出聊天卡片，用 `⌘V` 粘贴截图，问她「这条报错是什么意思？」
+
+| 接口 | 地址和密钥 | 模型 |
+| --- | --- | --- |
+| **OpenAI 兼容接口**（默认） | 填服务商提供的基础地址和 API Key。地址可以带 `/v1`，不用加 `/chat/completions` | 从自动加载的列表选择，或手动填写模型 ID |
+| **Hermes API** | 启动 Hermes 网关，地址填到 `/v1` 之前，如 `http://127.0.0.1:8642/p/noomi`。密钥用 `API_SERVER_KEY` | 留空使用服务端默认模型。指定模型时也要填写 `Provider` |
+
+> 如果模型列表为空，先确认服务地址和密钥。部分服务支持对话，但不提供 `/v1/models` 列表，直接填写模型 ID 即可。点「测试对话」会向所选服务发送一条真实请求。
+
+## 桌面上的 Noomi
+
+<p align="center">
+  <img src="website/media/card.png" width="440" alt="鼠标旁的聊天卡片，带有添加图片、听写和发送按钮">
+</p>
+
+- **聊天和朗读**　点头像打开输入条，或按 `⌃Space` 在鼠标旁展开卡片。可以用 macOS 听写，也可以粘贴、拖放或选择图片，每条消息最多附 4 张。回复可以边生成边朗读，在「语音 TTS」里可选系统语音、OpenAI 兼容 TTS 或本地语音服务。
+- **灵动岛番茄钟**　直接输入「专注 25 分钟写周报」就能开始。专注时 Noomi 会暂停主动闲聊，到点提醒你休息，等你确认后再进入下一轮。在「设置 → 番茄钟」查看最近 7 天的记录。[查看计时对话](website/media/history.png)
+- **动态换装**　西服、奶黄色毛衣、绿色针织衫各有 6 段动作。也可以导入图片、GIF 或视频，分别指定待机、说话和其他场景的动作。
+- **主动聊天**　一段时间没聊天，Noomi 会在灵动岛上打个招呼，点一下就能听她念出来。你可以设置免打扰时段。
+- **网页面板**　把常用的日记、待办页面放在头像旁，为每个页面分配快捷键。演示中的 `⌃N` 就是为朋友圈单独设置的。
+
+## 快捷键与命令
+
+| 默认快捷键 | 操作 |
+| --- | --- |
+| `⌃Space` | 在鼠标旁打开或收起聊天卡片 |
+| `⌃B` | 快速换装 |
+| `⌃H` | 切换全屏应用中是否显示 Noomi |
+| `⌘,` | 打开设置 |
+
+如果 `⌃Space` 切换了输入法，在「设置 → 外观与行为」里修改呼出快捷键即可。
+
+在桌面输入框键入 `/`，用 ↑ ↓ 选择、Tab 补全、回车执行。支持 `/专注`、`/暂停` 等中文别名。
+
+| 想做的事 | 输入 |
+| --- | --- |
+| 开始专注或休息 | `/focus 25 写周报`、`/break 5` |
+| 控制计时 | `/pause` 暂停、`/resume` 继续、`/next` 进入下一阶段、`/end` 结束 |
+| 查看专注进度 | `/progress` |
+| 管理对话 | `/new` 新会话、`/history` 查记录、`/stop` 停止回复和朗读 |
+| 打开换装、设置或命令列表 | `/wardrobe`、`/settings`、`/help` |
+
+## 可选服务
 
 <details>
-<summary><strong>快捷键和斜杠命令</strong></summary>
+<summary><strong>从 Telegram 网关加载每日形象</strong></summary>
 
-| 操作 | 当前源码默认快捷键 |
-| --- | --- |
-| 在鼠标旁打开聊天卡片 | `⌃Space` |
-| 打开快速换装 | `⌃B` |
-| 切换全屏应用中是否显示头像 | `⌃H` |
-| 打开设置 | `⌘,` |
+在「设置 → 换装 → 每日形象（接口）」填写自己的 Telegram 网关消息地址和 API Key。在对应话题发一条含 `#Noomi穿着` 的说明，再发一组照片和视频，点击「加载每日形象」。视频文件名可以标明动作，方便按场景分配。
 
-快捷键可在设置里自定义。宣传片里的 `⌃N` 是为朋友圈网页面板设置的快捷键。
-
-输入 `/` 打开命令菜单，可以用 `/focus 25 写周报` 开始专注、`/pause` 暂停、`/resume` 继续、`/next` 进入下一阶段、`/end` 结束。还有 `/new` 新会话、`/stop` 停止回复和朗读、`/history` 查看历史。输入 `/专注`、`/暂停` 等中文别名也可以。
-
-如果 `⌃Space` 被 macOS 的输入法切换占用，可在 Noomi 的「外观与行为」里改一个按键。
+<p align="center">
+  <img src="docs/images/wardrobe.png" width="440" alt="接入每日形象服务后，按日期浏览服装和动作视频">
+</p>
 
 </details>
 
 <details>
-<summary><strong>接入每日形象或 Hermes 媒体</strong></summary>
+<summary><strong>在聊天里查看 Hermes 返回的图片、视频和音频</strong></summary>
 
-**每日形象**。在「设置 → 换装」中切换到「每日形象（接口）」，填入 Telegram 网关地址和 API Key。在对应话题发一条带 `#Noomi穿着` 的说明消息，接着发一组照片和视频。文件名可以标注动作，方便 Noomi 把视频分配到对应场景。
-
-**Hermes 媒体**。当回复返回 `MEDIA:/服务器路径` 时，可在 Hermes 所在服务器运行仓库里的只读媒体服务，并把 `--root` 指向允许提供媒体的目录。
+如果 Hermes 返回 `MEDIA:/服务器路径`，可在 Hermes 主机上运行仓库中的[只读媒体服务](tools/noomi-media-server.py)。下面的示例假设环境变量 `API_SERVER_KEY` 已设置，长度至少 16 个字符。请把 `--root` 改成允许访问的媒体目录。
 
 ```bash
-NOOMI_MEDIA_KEY='你的 API_SERVER_KEY' \
-  python3 tools/noomi-media-server.py --root /opt/data --port 8650
+NOOMI_MEDIA_KEY="$API_SERVER_KEY" \
+  python3 tools/noomi-media-server.py --host 127.0.0.1 --root /opt/data/media --port 8650
 ```
 
-在「设置 → AI 模型 → 媒体文件地址」填入 `http://服务器地址:8650/{path}`，Noomi 就能在聊天里显示对应的图片、视频和音频。
+服务与 Noomi 在同一台 Mac 上时，在「设置 → AI 模型 → 媒体文件地址」填写 `http://127.0.0.1:8650/{path}`。远程部署时，可用 HTTPS 反向代理转发到上述本地端口，再填写代理地址并保留 `{path}`。
 
 </details>
 
-### 数据与备份
+## 数据与备份
 
-聊天记录保存在 Mac 上，API Key 和网页面板地址保存在 macOS 钥匙串。对话和第三方语音合成会使用你选择的服务。在「设置 → 外观与行为 → 备份与迁移」可以加密导出配置，并选择是否包含聊天记录。
+- **本机存储**　聊天记录和图片附件保存在 Mac 上。API Key 和网页面板地址保存在 macOS 钥匙串。
+- **服务请求**　番茄钟指令由本机识别。AI 对话会把近期消息、当前附图发给所选模型服务，也可能包含专注记录。开启第三方朗读后，需要朗读的文字会发给语音服务。
+- **换机迁移**　在「设置 → 外观与行为 → 备份与迁移」用密码加密导出 `.noomi` 文件。备份含设置、密钥和网页面板，可选带上聊天记录。图片、音频和视频附件不会随聊天记录导出。
 
-### 从源码运行
+## 从源码运行
 
 需要 macOS 27 及以上和 Xcode 27。
 
@@ -109,4 +122,6 @@ cd noomi-agent-macos
 open Noomi.xcodeproj
 ```
 
-选择 `Noomi` scheme，按 `⌘R` 运行。应用启动后可从桌面头像或菜单栏进入。
+在 Xcode 中选择 `Noomi` scheme，按 `⌘R` 运行。应用启动后，可从桌面头像或菜单栏进入设置。
+
+遇到问题可以在「设置 → 关于」复制版本信息，连同复现步骤提交到 [GitHub Issues](https://github.com/benson-singapore/noomi-agent-macos/issues)。提交前请遮盖截图中的密钥和私人对话。

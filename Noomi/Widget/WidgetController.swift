@@ -437,7 +437,8 @@ final class WidgetController: NSObject {
     }
 
     @objc private func chatResignedKey() {
-        // Clicking elsewhere closes an empty input; a half-written message stays.
+        // Keep the expanded conversation visible when another window takes focus.
+        guard !model.chatExpanded else { return }
         if model.draft.isEmpty { closeInput() }
     }
 

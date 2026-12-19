@@ -41,7 +41,7 @@ enum ClipMode: String, Codable, CaseIterable, Identifiable {
 
 struct Preferences: Codable {
     var name = "Noomi"
-    var style = WidgetStyle.capsule
+    var style = WidgetStyle.circle
     var scale = 1.0
     var glassTint = 0.65
     var showMoodBadge = true

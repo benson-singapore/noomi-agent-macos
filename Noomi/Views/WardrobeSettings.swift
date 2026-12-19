@@ -66,9 +66,12 @@ struct WardrobeSettings: View {
                 ShortcutRecorder(code: $settings.prefs.wardrobeKeyCode, modifiers: $settings.prefs.wardrobeKeyModifiers,
                                  label: $settings.prefs.wardrobeKeyLabel)
                 Button("恢复默认") {
-                    settings.prefs.wardrobeKeyCode = 13
-                    settings.prefs.wardrobeKeyModifiers = 6144
-                    settings.prefs.wardrobeKeyLabel = "⌃⌥W"
+                    let defaults = Preferences()
+                    var prefs = settings.prefs
+                    prefs.wardrobeKeyCode = defaults.wardrobeKeyCode
+                    prefs.wardrobeKeyModifiers = defaults.wardrobeKeyModifiers
+                    prefs.wardrobeKeyLabel = defaults.wardrobeKeyLabel
+                    settings.prefs = prefs
                 }
             }
         }

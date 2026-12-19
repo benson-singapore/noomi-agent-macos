@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 import Observation
 
@@ -96,11 +97,11 @@ struct Preferences: Codable {
     var pomodoroSound = true
     /// A countdown on the island while the clock runs.
     var pomodoroIsland = true
-    /// Opens the quick wardrobe card; ⌃⌥W unless changed.
+    /// Opens the quick wardrobe card; ⌃B unless changed.
     var wardrobeHotKey = true
-    var wardrobeKeyCode = 13
-    var wardrobeKeyModifiers = 6144
-    var wardrobeKeyLabel = "⌃⌥W"
+    var wardrobeKeyCode: Int = kVK_ANSI_B
+    var wardrobeKeyModifiers: Int = controlKey
+    var wardrobeKeyLabel = "⌃B"
 
     var llmKind = LLMKind.hermes
     var llmBaseURL = "http://127.0.0.1:8642"

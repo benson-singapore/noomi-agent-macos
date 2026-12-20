@@ -21,6 +21,7 @@ final class WardrobePanelController: NSObject {
     private var keyMonitor: Any?
     private var observing = false
 
+    /// The fewest columns, which the header needs the width of.
     static let columns = 4
     static let cell: CGFloat = 104
     static let spacing: CGFloat = 10
@@ -33,7 +34,8 @@ final class WardrobePanelController: NSObject {
         self.model = model
         super.init()
         panel.allowsKey = true
-        let host = FirstMouseHostingView(rootView: WardrobeRoot(model: model, state: state, close: { [weak self] in self?.close() }))
+        let host = FirstMouseHostingView(rootView: WardrobeRoot(model: model, state: state, close: { [weak self] in self?.close() },
+                                                                  resize: { [weak self] in self?.resize($0) }))
         host.sizingOptions = []
         let container = NSView()
         host.frame = container.bounds
@@ -59,6 +61,7 @@ final class WardrobePanelController: NSObject {
         }
         state.amount = 0
         state.visible = true
+        corner = nil
         place(at: NSEvent.mouseLocation)
         panel.orderFrontRegardless()
         panel.makeKey()
@@ -94,7 +97,8 @@ final class WardrobePanelController: NSObject {
     private var height: CGFloat {
         let count = listedCount
         let emptyList = count == 0
-        let rows = min(Self.maxRows, max(1, (count + Self.columns - 1) / Self.columns))
+        let columns = max(Self.columns, Int((width - 2 * Self.margin + Self.spacing) / (Self.cell + Self.spacing)))
+        let rows = min(Self.maxRows, max(1, (count + columns - 1) / columns))
         // Rows are portrait + caption; an empty or unconfigured list shows a short note.
         let body = emptyList ? 90 : CGFloat(rows) * (Self.cell + 8) + CGFloat(rows - 1) * Self.spacing
         return Self.header + body + Self.margin + 6
@@ -109,6 +113,42 @@ final class WardrobePanelController: NSObject {
     }
 
     private var origin = NSPoint.zero
+    /// Top-left of the card once it has been resized, so that it no longer follows the pointer.
+    private var corner: NSPoint?
+    private var resizeStart: NSRect?
+
+    private var width: CGFloat { max(Self.width, model.settings.prefs.wardrobeWidth ?? 0) }
+
+    private func resize(_ event: ChatResize) {
+        switch event {
+        case .begin:
+            resizeStart = panel.frame
+        case .drag(let edge, let dx, let dy):
+            guard let start = resizeStart,
+                  let screen = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+            var frame = start
+            if edge.across != 0 {
+                let room = edge.across > 0 ? screen.maxX - start.minX : start.maxX - screen.minX
+                frame.size.width = max(Self.width, min(start.width + dx * edge.across, room))
+                // The opposite side stays where it is.
+                if edge.across < 0 { frame.origin.x = start.maxX - frame.width }
+            }
+            if edge.up != 0 {
+                let room = edge.up > 0 ? screen.maxY - start.minY : start.maxY - screen.minY
+                frame.size.height = max(Self.header + Self.cell + Self.margin + 14,
+                                        min(start.height + dy * edge.up, room))
+                if edge.up < 0 { frame.origin.y = start.maxY - frame.height }
+            }
+            frame = frame.integral
+            corner = NSPoint(x: frame.minX, y: frame.maxY)
+            panel.setFrame(frame, display: true)
+            // A side that was not pulled keeps fitting what is listed.
+            if edge.across != 0 { model.settings.prefs.wardrobeWidth = frame.width }
+            if edge.up != 0 { model.settings.prefs.wardrobeHeight = frame.height }
+        case .end:
+            resizeStart = nil
+        }
+    }
 
     private func place(at pointer: NSPoint) {
         origin = pointer
@@ -119,10 +159,15 @@ final class WardrobePanelController: NSObject {
         let pointer = origin
         let screen = (NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main)?.visibleFrame ?? .zero
         guard screen != .zero else { return }
-        let size = CGSize(width: Self.width, height: min(height, screen.height - 16))
+        let size = CGSize(width: min(width, screen.width - 16),
+                          height: min(model.settings.prefs.wardrobeHeight ?? height, screen.height - 16))
         var x = pointer.x - size.width / 2
         var y = pointer.y - size.height - 14
         if y < screen.minY + 8 { y = min(pointer.y + 14, screen.maxY - size.height - 8) }
+        if let corner {
+            x = corner.x
+            y = corner.y - size.height
+        }
         x = min(max(x, screen.minX + 8), screen.maxX - size.width - 8)
         y = min(max(y, screen.minY + 8), screen.maxY - size.height - 8)
         let frame = NSRect(origin: NSPoint(x: x, y: y), size: size).integral
@@ -181,6 +226,7 @@ private struct WardrobeRoot: View {
     let model: AppModel
     let state: WardrobeState
     let close: () -> Void
+    let resize: (ChatResize) -> Void
     @State private var failure = ""
 
     private var looks: LookStore { model.looks }
@@ -200,6 +246,15 @@ private struct WardrobeRoot: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
         .clipShape(.rect(cornerRadius: radius))
+        .overlay(alignment: .leading) { ResizeHandle(edge: .left, onResize: resize).frame(width: 8) }
+        .overlay(alignment: .trailing) { ResizeHandle(edge: .right, onResize: resize).frame(width: 8) }
+        .overlay(alignment: .top) { ResizeHandle(edge: .top, onResize: resize).frame(height: 7) }
+        .overlay(alignment: .bottom) { ResizeHandle(edge: .bottom, onResize: resize).frame(height: 8) }
+        .overlay {
+            ForEach([ChatResize.Edge.topLeft, .topRight, .bottomLeft, .bottomRight], id: \.self) {
+                CornerHandle(edge: $0, onResize: resize)
+            }
+        }
         .scaleEffect(0.86 + 0.14 * state.amount)
         .opacity(min(1, state.amount * 1.6))
     }
@@ -252,10 +307,14 @@ private struct WardrobeRoot: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var gridColumns: [GridItem] {
+        [GridItem(.adaptive(minimum: WardrobePanelController.cell, maximum: WardrobePanelController.cell),
+                  spacing: WardrobePanelController.spacing)]
+    }
+
     private var localGrid: some View {
         ScrollView(showsIndicators: false) {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(WardrobePanelController.cell), spacing: WardrobePanelController.spacing),
-                                     count: WardrobePanelController.columns),
+            LazyVGrid(columns: gridColumns,
                       spacing: WardrobePanelController.spacing) {
                 ForEach(model.avatars.outfits) { outfit in
                     LocalOutfitCard(library: model.avatars, outfit: outfit, selected: model.settings.prefs.outfitID == outfit.id) {
@@ -270,8 +329,7 @@ private struct WardrobeRoot: View {
 
     private var grid: some View {
         ScrollView(showsIndicators: false) {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(WardrobePanelController.cell), spacing: WardrobePanelController.spacing),
-                                     count: WardrobePanelController.columns),
+            LazyVGrid(columns: gridColumns,
                       spacing: WardrobePanelController.spacing) {
                 ForEach(shown) { look in
                     WardrobeCard(store: looks, look: look, selected: inUse && look.id == looks.activeID) { choose(look) }

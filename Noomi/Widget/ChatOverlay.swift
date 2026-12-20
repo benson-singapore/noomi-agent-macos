@@ -125,7 +125,36 @@ private struct InputBar: View {
 }
 
 enum ChatResize {
-    enum Edge { case left, right, top }
+    enum Edge {
+        case left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
+
+        /// Which way the pointer has to travel for the card to grow: -1, 0 or 1 across and up.
+        var across: CGFloat {
+            switch self {
+            case .left, .topLeft, .bottomLeft: -1
+            case .right, .topRight, .bottomRight: 1
+            case .top, .bottom: 0
+            }
+        }
+        var up: CGFloat {
+            switch self {
+            case .top, .topLeft, .topRight: 1
+            case .bottom, .bottomLeft, .bottomRight: -1
+            case .left, .right: 0
+            }
+        }
+
+        var cursor: NSCursor {
+            switch self {
+            case .left, .right: .resizeLeftRight
+            case .top, .bottom: .resizeUpDown
+            case .topLeft: .frameResize(position: .topLeft, directions: .all)
+            case .topRight: .frameResize(position: .topRight, directions: .all)
+            case .bottomLeft: .frameResize(position: .bottomLeft, directions: .all)
+            case .bottomRight: .frameResize(position: .bottomRight, directions: .all)
+            }
+        }
+    }
     case begin
     /// Pointer travel since `begin`, in screen points (y grows upwards).
     case drag(Edge, dx: CGFloat, dy: CGFloat)
@@ -151,7 +180,7 @@ struct ResizeHandle: NSViewRepresentable {
         required init?(coder: NSCoder) { fatalError("not used") }
 
         override func cursorUpdate(with event: NSEvent) {
-            (edge == .top ? NSCursor.resizeUpDown : NSCursor.resizeLeftRight).set()
+            edge.cursor.set()
         }
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -179,6 +208,27 @@ struct ResizeHandle: NSViewRepresentable {
     func updateNSView(_ view: HandleView, context: Context) {
         view.edge = edge
         view.onResize = onResize
+    }
+}
+
+/// A square in one corner that changes width and height together.
+struct CornerHandle: View {
+    let edge: ChatResize.Edge
+    let onResize: (ChatResize) -> Void
+
+    var body: some View {
+        ResizeHandle(edge: edge, onResize: onResize)
+            .frame(width: 18, height: 18)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+    }
+
+    private var alignment: Alignment {
+        switch edge {
+        case .topRight: .topTrailing
+        case .bottomLeft: .bottomLeading
+        case .bottomRight: .bottomTrailing
+        default: .topLeading
+        }
     }
 }
 
@@ -235,6 +285,13 @@ private struct Card: View {
                 if expanded {
                     round("arrow.up.left.and.arrow.down.right", help: "在聊天记录窗口中打开", action: onHistory)
                         .padding(10)
+                }
+            }
+            .overlay {
+                if expanded {
+                    ForEach([ChatResize.Edge.topLeft, .topRight, .bottomLeft, .bottomRight], id: \.self) {
+                        CornerHandle(edge: $0, onResize: onResize)
+                    }
                 }
             }
             .padding(.top, ChatOverlay.face - ChatOverlay.overlap)

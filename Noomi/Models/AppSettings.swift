@@ -90,6 +90,9 @@ struct Preferences: Codable {
     var bubbleSeconds = 12.0
     /// The wardrobe lists only hearted looks.
     var wardrobeFavoritesOnly = false
+    /// The quick wardrobe's size once it has been dragged; until then it fits what it lists.
+    var wardrobeWidth: Double?
+    var wardrobeHeight: Double?
     /// Which kind of outfit the wardrobe lists; uploaded ones to begin with.
     var wardrobeSource = WardrobeSource.local
     /// Shown over apps that are full screen too; off, only on the desktop and ordinary windows.

@@ -238,16 +238,17 @@ final class WidgetController: NSObject {
             guard var frame = resizeStart else { return }
             let screen = (NSScreen.screens.first { $0.frame.contains(richAnchor) } ?? NSScreen.main)?.visibleFrame ?? .zero
             let widths = (250 + 2 * padding)...(min(900, screen.width) + 2 * padding)
-            switch edge {
-            case .right:
-                frame.size.width = min(max(frame.width + dx, widths.lowerBound), widths.upperBound)
-            case .left:
-                let width = min(max(frame.width - dx, widths.lowerBound), widths.upperBound)
-                frame.origin.x += frame.width - width
+            if edge.across != 0 {
+                let width = min(max(frame.width + dx * edge.across, widths.lowerBound), widths.upperBound)
+                // The opposite side stays where it is.
+                if edge.across < 0 { frame.origin.x += frame.width - width }
                 frame.size.width = width
-            case .top:
-                let room = max(300, screen.maxY - frame.minY)
-                frame.size.height = min(max(frame.height + dy, 300 + 2 * padding), room)
+            }
+            if edge.up != 0 {
+                let room = max(300, edge.up > 0 ? screen.maxY - frame.minY : frame.maxY - screen.minY)
+                let height = min(max(frame.height + dy * edge.up, 300 + 2 * padding), room)
+                if edge.up < 0 { frame.origin.y += frame.height - height }
+                frame.size.height = height
             }
             settingFrame = true
             chatPanel.setFrame(frame, display: true)
@@ -256,8 +257,8 @@ final class WidgetController: NSObject {
             let card = frame.width - 2 * padding
             if model.chatExpanded {
                 expandedCardWidth = card
-                if edge != .top { expandedWidthChosen = true }
-                if edge == .top { expandedCardHeight = frame.height - 2 * padding }
+                if edge.across != 0 { expandedWidthChosen = true }
+                if edge.up != 0 { expandedCardHeight = frame.height - 2 * padding }
             } else {
                 cardWidth = card
                 if !expandedWidthChosen { expandedCardWidth = card }

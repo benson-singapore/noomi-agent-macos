@@ -29,6 +29,7 @@ struct HistoryView: View {
                     Button("删除会话", role: .destructive) { pendingDelete = session }
                 }
             }
+            .scrollContentBackground(.hidden)
             .searchable(text: $search, placement: .sidebar, prompt: "搜索聊天内容")
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
         } detail: {
@@ -41,6 +42,12 @@ struct HistoryView: View {
                 Button("删除会话", systemImage: "trash") { pendingDelete = model.chats.current }
                 Button("新会话", systemImage: "square.and.pencil") { model.newSession() }
             }
+        }
+        .containerBackground(.clear, for: .window)
+        .background {
+            Color.clear
+                .glassEffect(.regular, in: .rect(cornerRadius: 16))
+                .ignoresSafeArea()
         }
         .confirmationDialog("删除“\(pendingDelete?.title ?? "")”？此操作无法撤销。",
                             isPresented: Binding(get: { pendingDelete != nil },
@@ -78,9 +85,12 @@ struct HistoryView: View {
     private var composer: some View {
         HStack {
             TextField("继续聊…", text: $draft, axis: .vertical)
-                .textFieldStyle(.roundedBorder)
+                .textFieldStyle(.plain)
                 .lineLimit(1...5)
                 .onSubmit(send)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(.quaternary, in: .rect(cornerRadius: 8))
             if (model.isGenerating || model.tts.isSpeaking), draft.isEmpty {
                 Button("停止") { model.stop() }
             } else {

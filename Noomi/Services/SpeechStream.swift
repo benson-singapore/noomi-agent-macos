@@ -3,7 +3,8 @@ import AVFoundation
 /// Speech that arrives piece by piece over the server's WebSocket, as AAC.
 struct SpeechStream {
     let chunks: AsyncThrowingStream<Data, Error>
-    private let task: Task<Void, Never>
+    /// Ends once everything has been received, however that went.
+    let task: Task<Void, Never>
 
     /// How long the first piece may take before giving up on this way of asking.
     private static let patience = Duration.seconds(8)
@@ -12,10 +13,16 @@ struct SpeechStream {
         task.cancel()
     }
 
-    init(request: URLRequest, speaker: String, text: String) {
+    /// The server makes one recording at a time and drops a second socket, so each waits its turn.
+    init(request: URLRequest, speaker: String, text: String, after previous: Task<Void, Never>? = nil) {
         let (chunks, feed) = AsyncThrowingStream.makeStream(of: Data.self)
         self.chunks = chunks
         task = Task {
+            await previous?.value
+            if Task.isCancelled {
+                feed.finish(throwing: CancellationError())
+                return
+            }
             let socket = URLSession.shared.webSocketTask(with: request)
             // A cached sentence comes as one message holding all of it.
             socket.maximumMessageSize = 32 * 1024 * 1024

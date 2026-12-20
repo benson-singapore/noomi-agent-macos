@@ -32,8 +32,13 @@ final class TTSService: NSObject {
     private struct Sentence {
         let text: String
         let tag: UUID?
-        let audio: Audio
+        var audio: Audio
     }
+
+    /// How much streamed sound is collected before it starts, so a late piece does not cause a gap.
+    private static let cushion: TimeInterval = 0.6
+    /// The last sentence asked for over the socket; the next one waits for it.
+    private var lastStream: Task<Void, Never>?
 
     /// Plays streamed speech; `rate` changes its speed without changing its pitch.
     private let engine = AVAudioEngine()
@@ -119,6 +124,7 @@ final class TTSService: NSObject {
             }
         }
         queue = []
+        lastStream = nil
         activeTag = nil
         player?.stop()
         player = nil
@@ -146,7 +152,7 @@ final class TTSService: NSObject {
                 stream.cancel()
                 // Nothing was heard, so it can be asked for again the plain way.
                 if !heard, !Task.isCancelled {
-                    streamRetryAt = Date().addingTimeInterval(300)
+                    giveUpStreaming()
                     let data = await synthesize(sentence.text)
                     if Task.isCancelled { return }
                     if let data { await play(data, saying: sentence.text) }
@@ -176,7 +182,22 @@ final class TTSService: NSObject {
         parts.scheme = parts.scheme == "http" ? "ws" : "wss"
         guard let socket = parts.url else { return nil }
         request.url = socket
-        return SpeechStream(request: request, speaker: prefs.openAITTSVoice, text: String(text.prefix(4096)))
+        let stream = SpeechStream(request: request, speaker: prefs.openAITTSVoice, text: String(text.prefix(4096)),
+                                  after: lastStream)
+        lastStream = stream.task
+        return stream
+    }
+
+    /// After a failed stream the sentences still waiting are asked for the plain way, which the
+    /// server queues by itself instead of turning away.
+    private func giveUpStreaming() {
+        streamRetryAt = Date().addingTimeInterval(60)
+        for index in queue.indices {
+            guard case .live(let stream) = queue[index].audio else { continue }
+            stream.cancel()
+            let text = queue[index].text
+            queue[index].audio = .file(Task { await synthesize(text) })
+        }
     }
 
     /// Plays the pieces as they come. False when none of it could be played.
@@ -197,18 +218,12 @@ final class TTSService: NSObject {
                     rate.rate = Float(settings.prefs.speechRate)
                     try engine.start()
                     liveID = id
+                    heard = true
                     liveRate = buffer.format.sampleRate
                 }
                 liveFrames += AVAudioFramePosition(buffer.frameLength)
                 node.scheduleBuffer(buffer, completionHandler: nil)
-                if !heard {
-                    heard = true
-                    node.play()
-                    player = nil
-                    speakingText = text
-                    isSpeaking = true
-                    if let activeTag { onStart(activeTag) }
-                }
+                if !node.isPlaying, Double(liveFrames) / liveRate >= Self.cushion { begin(text) }
             }
         } catch {
             // What has started is finished below; saying it all again would be worse.
@@ -216,6 +231,8 @@ final class TTSService: NSObject {
         }
         guard heard, !Task.isCancelled else { return heard }
         liveComplete = true
+        // Shorter than the cushion, so it has not started yet.
+        if !node.isPlaying { begin(text) }
         // A moment of silence behind the last piece tells when everything before it has been heard.
         guard let format = AVAudioFormat(standardFormatWithSampleRate: liveRate, channels: node.outputFormat(forBus: 0).channelCount),
               let tail = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)
@@ -235,6 +252,14 @@ final class TTSService: NSObject {
         }
         if !Task.isCancelled { endLive() }
         return true
+    }
+
+    private func begin(_ text: String) {
+        node.play()
+        player = nil
+        speakingText = text
+        isSpeaking = true
+        if let activeTag { onStart(activeTag) }
     }
 
     private func endLive() {

@@ -402,6 +402,22 @@ private struct InputCard: View {
                 .help("更多")
                 Spacer()
                 Button {
+                    model.draft = "/"
+                    model.slashSelection = 0
+                    focused = true
+                } label: {
+                    Text("/")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 18, height: 18)
+                        .overlay { RoundedRectangle(cornerRadius: 4).strokeBorder(lineWidth: 1.2) }
+                        .frame(width: 24, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.slashVisible)
+                .accessibilityLabel("打开命令列表")
+                .help("打开命令列表")
+                Button {
                     // Uses the system's dictation, when it is switched on in System Settings.
                     focused = true
                     NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)

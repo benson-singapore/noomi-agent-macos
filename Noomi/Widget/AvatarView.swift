@@ -33,11 +33,28 @@ final class AvatarMediaView: NSView {
     private var failure: NSKeyValueObservation?
     private var fallback: Task<Void, Never>?
     private var framing = AvatarView.Framing()
+    private var headers: [String: String] = [:]
+    private var isVideo: Bool?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = true
+        // The system drops a video's picture while the Mac sleeps or is locked.
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                     NSWorkspace.sessionDidBecomeActiveNotification] {
+            workspace.addObserver(self, selector: #selector(rebuild), name: name, object: nil)
+        }
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(rebuild), name: Notification.Name("com.apple.screenIsUnlocked"), object: nil)
+    }
+
+    /// Loads the same picture or clip again from the start.
+    @objc private func rebuild() {
+        guard let current = url else { return }
+        url = nil
+        show(current, framing: framing, headers: headers, isVideo: isVideo)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -47,6 +64,8 @@ final class AvatarMediaView: NSView {
         guard newURL != url else { return }
         url = newURL
         framing = newFraming
+        self.headers = headers
+        self.isVideo = isVideo
         readiness = nil
         failure = nil
         fallback?.cancel()

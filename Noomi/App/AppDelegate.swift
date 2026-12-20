@@ -24,8 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let face = NSImage(named: "MenuBarIcon")
         face?.size = NSSize(width: 18, height: 18)
-        face?.isTemplate = false
-        item.button?.image = face ?? NSImage(systemSymbolName: "face.smiling", accessibilityDescription: "Noomi")
+        face?.isTemplate = true
+        item.button?.image = face
         item.button?.image?.accessibilityDescription = "Noomi"
         item.menu = NSMenu()
         item.menu?.delegate = self

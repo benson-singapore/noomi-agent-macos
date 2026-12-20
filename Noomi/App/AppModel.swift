@@ -652,6 +652,8 @@ final class AppModel {
 
     /// A one-off question to the model that stays out of the conversation. Nil on failure or timeout.
     func oneShot(_ prompt: String, timeout: Double = 20, plain: Bool = false) async -> String? {
+        // Lines she makes up on her own would quietly use up the subscription.
+        if settings.prefs.llmKind.localAgent != nil { return nil }
         let client = client
         let persona = plain ? "" : settings.prefs.persona
         let work = Task { () -> String? in

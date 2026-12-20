@@ -114,6 +114,24 @@ struct Preferences: Codable {
     var pomodoroIsland = true
     /// Opens the quick wardrobe card; ⌃B unless changed.
     var wardrobeHotKey = true
+    /// Keys for pages in the background: show or put away, and the ones to the left and right.
+    var panelHotKey = true
+    /// A video whose page is put away goes on in a small window.
+    var miniPlayer = true
+    var foldKeyCode = 13
+    var foldKeyModifiers = 4096
+    var foldKeyLabel = "⌃W"
+    var leftPanelKeyCode = 43
+    var leftPanelKeyModifiers = 4096
+    var leftPanelKeyLabel = "⌃,"
+    var rightPanelKeyCode = 47
+    var rightPanelKeyModifiers = 4096
+    var rightPanelKeyLabel = "⌃."
+    /// Opens the card with the whole conversation showing.
+    var chatHotKey = true
+    var chatKeyCode = 49
+    var chatKeyModifiers = 4608
+    var chatKeyLabel = "⌃⇧Space"
     var wardrobeKeyCode: Int = kVK_ANSI_B
     var wardrobeKeyModifiers: Int = controlKey
     var wardrobeKeyLabel = "⌃B"

@@ -75,6 +75,14 @@ final class AppModel {
     var webHotKeyConflicts: Set<UUID> = []
     /// Opens a web panel page; set by the widget so the settings can offer a preview.
     @ObservationIgnored var openWebPanel: ((UUID) -> Void)?
+    /// Opens a page by its command, searching for the words given.
+    @ObservationIgnored var openSite: ((UUID, String) -> Void)?
+    /// Pages left running in the background, in the order they got there; her badge stands for them.
+    var backgroundPages: [UUID] = []
+    /// The system refused one of the two keys for background pages.
+    var panelKeyConflict = false
+    /// The shortcut for the conversation was refused by the system.
+    var chatKeyConflict = false
     /// Shows the island for a few seconds while its size is being adjusted.
     private(set) var islandPreview = false
     private var previewTask: Task<Void, Never>?
@@ -441,7 +449,7 @@ final class AppModel {
     /// The commands offered for what is being typed; empty when the draft is not a command.
     var slashMatches: [SlashCommand] {
         guard let input = SlashCommands.parse(draft) else { return [] }
-        return SlashCommands.matches(input, clock: pomodoro)
+        return SlashCommands.matches(input, clock: pomodoro, sites: settings.webPanels)
     }
 
     var slashVisible: Bool { !slashMatches.isEmpty }
@@ -498,9 +506,13 @@ final class AppModel {
         case "history": openHistory?()
         case "settings": openSettings?()
         case "help":
-            let lines = SlashCommands.ordered(for: pomodoro).map { "/\($0.name) · \($0.title)" }
+            let lines = SlashCommands.ordered(for: pomodoro, sites: settings.webPanels).map { "/\($0.name) · \($0.title)" }
             localExchange(question: shown, answer: "可以用这些命令：\n" + lines.joined(separator: "\n"), speak: false)
-        default: return false
+        default:
+            guard command.id.hasPrefix(SlashCommands.sitePrefix),
+                  let id = UUID(uuidString: String(command.id.dropFirst(SlashCommands.sitePrefix.count)))
+            else { return false }
+            openSite?(id, args)
         }
         return true
     }

@@ -66,6 +66,11 @@ final class WidgetController: NSObject {
         expandedCardHeight = prefs.richExpandedHeight
         super.init()
         model.openWebPanel = { [weak self] in self?.toggleWebPanel($0) }
+        model.openSite = { [weak self] id, query in
+            guard let self else { return }
+            if !avatarPanel.isVisible { avatarPanel.orderFrontRegardless() }
+            web.run(id, query: query)
+        }
         model.openHistory = { [windows] in windows.showHistory() }
         model.openSettings = { [windows] in windows.showSettings() }
         model.openWardrobe = { [weak self] in self?.wardrobe.open() }
@@ -130,6 +135,8 @@ final class WidgetController: NSObject {
         let host = CharacterHostView(content: hosting, hover: hover)
         host.onClick = { [weak self] in self?.toggleInput() }
         host.onMedia = { [model] in model.openMedia(model.mediaBadge) }
+        host.onPages = { [weak self] in self?.web.toggleBackground() }
+        host.makePageMenu = { [weak self] in self?.pageMenu() ?? NSMenu() }
         host.onDrag = { [weak self] origin in
             guard let self else { return }
             anchor = NSPoint(x: origin.x + avatarSize.width, y: origin.y)
@@ -342,6 +349,7 @@ final class WidgetController: NSObject {
             let covered = model.coveredByFullScreen
             avatarPanel.covered = covered
             captionPanel.covered = covered
+            web.mini.panel.covered = covered
             chatPanel.covered = covered && model.inputStyle == .simple
             setVisible(chatPanel, model.inputOpen)
             // With the conversation open the words are in it; only what needs attention stays above her head.
@@ -402,6 +410,23 @@ final class WidgetController: NSObject {
         }
     }
 
+    /// The background pages, from a right click on their badge.
+    private func pageMenu() -> NSMenu {
+        let menu = NSMenu()
+        let pages = model.backgroundPages.compactMap { web.entry($0) }
+        for entry in pages {
+            menu.addItem(ActionMenuItem(entry.title, on: web.openEntryID == entry.id) { [weak self] in
+                self?.web.open(entry.id)
+            })
+        }
+        menu.addItem(.separator())
+        menu.addItem(ActionMenuItem("全部暂停") { [weak self] in self?.web.pauseAll() })
+        for entry in pages {
+            menu.addItem(ActionMenuItem("关闭 \(entry.title)") { [weak self] in self?.web.quit(entry.id) })
+        }
+        return menu
+    }
+
     // MARK: Actions
 
     /// Clicking her gives the slim bar; the shortcut gives the card, at the pointer.
@@ -444,7 +469,8 @@ final class WidgetController: NSObject {
 
     func toggleVisibility() {
         if avatarPanel.isVisible {
-            web.close()
+            web.close(allowingMini: false)
+            web.mini.dismiss()
             closeInput()
             model.stop()
             avatarPanel.orderOut(nil)
@@ -539,8 +565,8 @@ final class WidgetController: NSObject {
             })
         }
         menu.addItem(ActionMenuItem("换装设置…") { [windows] in windows.showWardrobe() })
-        for entry in model.settings.webPanels {
-            menu.addItem(ActionMenuItem(entry.name) { [weak self] in self?.toggleWebPanel(entry.id) })
+        for entry in BuiltinSites.entries + model.settings.webPanels {
+            menu.addItem(ActionMenuItem(entry.title) { [weak self] in self?.toggleWebPanel(entry.id) })
         }
         submenu("大小（\(Int((prefs.scale * 100).rounded()))%）", [
             ActionMenuItem("放大", key: "+") { [weak self] in self?.zoom(0.1) },

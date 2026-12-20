@@ -6,6 +6,8 @@ final class HoverState {
     var isPressed = false
     /// Where the preview icon is, in the view's own top-left coordinates; empty while it is not shown.
     var mediaFrame = CGRect.zero
+    /// The same for the badge of the background pages.
+    var pageFrame = CGRect.zero
 }
 
 /// The character on the desktop. Mouse handling lives in the hosting AppKit view.
@@ -84,7 +86,16 @@ struct WidgetView: View {
             }
             .overlay(alignment: .topLeading) {
                 MediaBadge(items: model.mediaBadge, size: 26 * scale) { hover.mediaFrame = $0 }
-                    .offset(x: -9 * scale, y: -16 * scale)
+                    // Below the badge of the background pages when both are there.
+                    .offset(x: -9 * scale, y: (model.backgroundPages.isEmpty ? -16 : 12) * scale)
+            }
+            .overlay(alignment: .topLeading) {
+                if !model.backgroundPages.isEmpty {
+                    PageBadge(music: model.backgroundPages.contains(BuiltinSites.musicID),
+                              count: model.backgroundPages.count, size: 26 * scale) { hover.pageFrame = $0 }
+                        .offset(x: -9 * scale, y: -16 * scale)
+                        .onDisappear { hover.pageFrame = .zero }
+                }
             }
             // The countdown sits on top of her head, in the middle, where nothing can cut it off.
             .overlay(alignment: .top) {
@@ -101,6 +112,35 @@ struct WidgetView: View {
             }
             // Keeps the badge above its siblings.
             .zIndex(1)
+    }
+}
+
+/// Pages are running; a click shows or puts away the latest. Clicks are taken by the hosting view.
+private struct PageBadge: View {
+    var music: Bool
+    var count: Int
+    var size: CGFloat
+    var onFrame: (CGRect) -> Void
+
+    var body: some View {
+        Image(systemName: music ? "music.note" : "play.rectangle.fill")
+            .font(.system(size: size * 0.5, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Color.red.gradient, in: .circle)
+            .overlay(Circle().strokeBorder(.white.opacity(0.9), lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+            .overlay(alignment: .topTrailing) {
+                if count > 1 {
+                    Text("\(count)")
+                        .font(.system(size: size * 0.4, weight: .bold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, size * 0.18)
+                        .background(.black.opacity(0.75), in: .capsule)
+                        .offset(x: size * 0.18, y: -size * 0.12)
+                }
+            }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame($0) }
     }
 }
 

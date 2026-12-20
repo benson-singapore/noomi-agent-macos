@@ -7,6 +7,8 @@ import WebKit
 final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     let webView: WKWebView
     private(set) var url: URL
+    /// The address set for the page; a search moves `url` away from it without making it out of date.
+    @ObservationIgnored var home: URL
     private(set) var title = ""
     private(set) var progress = 0.0
     private(set) var isLoading = false
@@ -16,11 +18,24 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var transparent: Bool
     @ObservationIgnored private var observers: [NSKeyValueObservation] = []
 
-    init(url: URL, transparent: Bool) {
+    /// Run once the next page from the same host has loaded, to start what was asked for.
+    @ObservationIgnored var autoplay: String?
+
+    /// `media` pages may start by themselves and keep running while they are out of sight.
+    init(url: URL, transparent: Bool, media: Bool = false) {
         self.url = url
+        home = url
         self.transparent = transparent
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        // A page put in the background goes on playing.
+        configuration.preferences.inactiveSchedulingPolicy = .none
+        configuration.preferences.isElementFullscreenEnabled = true
+        if media {
+            configuration.mediaTypesRequiringUserActionForPlayback = []
+            // Sign-in pages often turn away an embedded view that does not say it is a browser.
+            configuration.applicationNameForUserAgent = "Version/18.0 Safari/605.1.15"
+        }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.allowsBackForwardNavigationGestures = true
@@ -104,7 +119,13 @@ final class WebSession: NSObject, WKNavigationDelegate, WKUIDelegate {
         decisionHandler(.allow)
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { error = nil }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        error = nil
+        // A consent or sign-in page may come first; wait for the site itself.
+        guard let script = autoplay, webView.url?.host() == url.host() else { return }
+        autoplay = nil
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         report(error)
@@ -161,11 +182,31 @@ final class WebPanelState {
     var entry: WebPanelEntry?
     var session: WebSession?
     var onRight = false
+    /// Dragged away from the character: it comes back where it was left.
+    var floating = false
+    /// The title bar is folded away and its buttons float on the page.
+    var barHidden = false
+    /// Whether putting a playing video away opens the small window.
+    var miniOn = true
     /// 0 when tucked into the character, 1 when fully out; a springy animation overshoots it.
     var amount = 0.0
 }
 
-/// The phone-sized window beside the character that shows one of the configured pages.
+/// What the card's own controls can ask for.
+struct WebPanelActions {
+    var minimize: () -> Void
+    var quit: () -> Void
+    var toggleShape: () -> Void
+    var snapBack: () -> Void
+    var move: (NSPoint) -> Void
+    var moveEnded: () -> Void
+    var resize: (ChatResize) -> Void
+    var toggleBar: () -> Void
+    var toggleMini: () -> Void
+    var visit: (String) -> Void
+}
+
+/// The window beside the character that shows one page at a time; others can stay running behind it.
 final class WebPanelController: NSObject {
     private let model: AppModel
     let panel = FloatingPanel()
@@ -173,22 +214,61 @@ final class WebPanelController: NSObject {
     private var sessions: [UUID: WebSession] = [:]
     private var hideTask: Task<Void, Never>?
     private var clickMonitors: [Any] = []
+    private var appSwitchObserver: NSObjectProtocol?
     private var resizeStart: NSRect?
-    /// Size while an edge is being dragged; saved to the entry when it is let go.
+    /// Size while an edge is being dragged; saved when it is let go.
     private var liveSize: CGSize?
     /// The character's body and the screen it is on, supplied by the widget.
     var anchor: () -> (body: NSRect, screen: NSRect) = { (.zero, .zero) }
+    /// The built-in pages, with the sizes they were last given.
+    private var builtins: [WebPanelEntry]
+    /// Top-left corners of the pages that were dragged away from the character.
+    private var origins: [UUID: NSPoint] = [:]
+    /// How loud the pages are, of their own volume, and whether she is talking over them.
+    private var volume = 1.0
+    private var speaking = false
+    private var volumeTask: Task<Void, Never>?
+    private var lastShown: UUID?
+    /// The small window a playing video moves into when its page is put away.
+    let mini = MiniPlayer()
+    private static let sizesKey = "builtinSizes"
+    private static let originsKey = "panelOrigins"
+    private static let barsKey = "panelHiddenBars"
 
     /// The window is exactly the card: any margin would show the glass's soft outer edge as a frame.
     static let padding: CGFloat = 0
 
     init(model: AppModel) {
         self.model = model
+        let sizes = UserDefaults.standard.dictionary(forKey: Self.sizesKey) as? [String: String] ?? [:]
+        builtins = BuiltinSites.entries.map { entry in
+            var entry = entry
+            if let size = sizes[entry.id.uuidString].map(NSSizeFromString), size.width > 0 {
+                entry.width = size.width
+                entry.height = size.height
+            }
+            return entry
+        }
+        let saved = UserDefaults.standard.dictionary(forKey: Self.originsKey) as? [String: String] ?? [:]
+        for (key, value) in saved {
+            if let id = UUID(uuidString: key) { origins[id] = NSPointFromString(value) }
+        }
         super.init()
         panel.allowsKey = true
-        let root = WebPanelRoot(model: model, state: state, onClose: { [weak self] in self?.close() },
-                                onResize: { [weak self] in self?.resize($0) })
-        let host = FirstMouseHostingView(rootView: root)
+        let actions = WebPanelActions(
+            minimize: { [weak self] in self?.minimize() },
+            quit: { [weak self] in if let id = self?.state.entry?.id { self?.quit(id) } },
+            toggleShape: { [weak self] in self?.toggleShape() },
+            snapBack: { [weak self] in self?.snapBack() },
+            move: { [weak self] in self?.move(to: $0) },
+            moveEnded: { [weak self] in self?.saveOrigins() },
+            resize: { [weak self] in self?.resize($0) },
+            toggleBar: { [weak self] in self?.toggleBar() },
+            toggleMini: { [weak self] in self?.model.settings.prefs.miniPlayer.toggle() },
+            visit: { [weak self] text in
+                if let url = WebPanelEntry.address(from: text) { self?.state.session?.load(url) }
+            })
+        let host = FirstMouseHostingView(rootView: WebPanelRoot(state: state, actions: actions))
         host.sizingOptions = []
         // Not the window's own content view: that ties the page's layout to the window's constraint
         // passes, and a window that is resized while a page loads can end up in an endless loop.
@@ -197,12 +277,24 @@ final class WebPanelController: NSObject {
         host.autoresizingMask = [.width, .height]
         container.addSubview(host)
         panel.contentView = container
+        mini.anchor = { [weak self] in self?.anchor() ?? (.zero, .zero) }
+        mini.onExpand = { [weak self] in self?.open($0) }
+        // Closing the small window switches it off until the button on a card switches it on again.
+        mini.onClose = { [weak self] in self?.model.settings.prefs.miniPlayer = false }
+        observeSpeech()
+        observeMiniSetting()
     }
 
-    var isOpen: Bool { state.visible }
     var openEntryID: UUID? { state.visible ? state.entry?.id : nil }
 
-    func set(level: NSWindow.Level) { panel.level = level }
+    func set(level: NSWindow.Level) {
+        panel.level = level
+        mini.panel.level = level
+    }
+
+    func entry(_ id: UUID) -> WebPanelEntry? {
+        builtins.first { $0.id == id } ?? model.settings.webPanels.first { $0.id == id }
+    }
 
     // MARK: Opening and closing
 
@@ -210,35 +302,90 @@ final class WebPanelController: NSObject {
         if openEntryID == id { close() } else { open(id) }
     }
 
-    func open(_ id: UUID) {
-        guard let entry = model.settings.webPanels.first(where: { $0.id == id }) else { return }
-        guard let url = entry.resolvedURL else {
-            model.say("“\(entry.name)”的地址还没填好，去设置里看看吧。")
+    /// What typing a page's command does: search for the words, or just open it.
+    func run(_ id: UUID, query: String) {
+        guard let entry = entry(id) else { return }
+        if id == BuiltinSites.musicID {
+            // With no words, something at random from the front page.
+            guard let url = query.isEmpty ? entry.resolvedURL : entry.searchURL(query) else { return }
+            open(id, loading: url)
+            sessions[id]?.autoplay = BuiltinSites.autoplay(random: query.isEmpty)
+        } else if query.isEmpty {
+            open(id)
+        } else if id == BuiltinSites.openID {
+            if let url = WebPanelEntry.address(from: query) {
+                open(id, loading: url)
+            } else {
+                model.say("这个网址打不开，只支持 http 和 https。")
+            }
+        } else if let url = entry.searchURL(query) {
+            open(id, loading: url)
+        } else {
+            open(id)
+            model.say("“\(entry.title)”还不能搜索：在设置里把它的地址换成搜 noomi 得到的结果页就行。")
+        }
+    }
+
+    func open(_ id: UUID, loading target: URL? = nil) {
+        guard let entry = entry(id) else { return }
+        guard let home = entry.resolvedURL else {
+            model.say("“\(entry.title)”的地址还没填好，去设置里看看吧。")
             return
         }
+        // Its web view comes back from the small window.
+        if mini.id == id { mini.dismiss() }
+        // The page being replaced goes to the background if it is still playing.
+        if let current = openEntryID, current != id {
+            keepIfPlaying(current)
+            offerMini(current)
+        }
+        lastShown = id
         hideTask?.cancel()
         hideTask = nil
-        let session = sessions[id] ?? WebSession(url: url, transparent: entry.useGlass)
-        sessions[id] = session
-        session.setTransparent(entry.useGlass)
-        if session.url != url { session.load(url) } else { session.refreshIfStale() }
+        let isMedia = !entry.commandName.isEmpty
+        let session: WebSession
+        if let existing = sessions[id] {
+            session = existing
+            session.setTransparent(entry.useGlass)
+            if let target {
+                session.load(target)
+            } else if session.home != home {
+                session.load(home)
+            } else if !isMedia, !model.backgroundPages.contains(id) {
+                // Reloading would cut off whatever is playing.
+                session.refreshIfStale()
+            }
+        } else {
+            session = WebSession(url: target ?? home, transparent: entry.useGlass, media: isMedia)
+            sessions[id] = session
+        }
+        session.home = home
+        if BuiltinSites.playsMedia(id) { keep(id) }
         state.entry = entry
         state.session = session
+        state.floating = origins[id] != nil
+        // Until chosen, the built-in pages have a title bar and your own are all page.
+        state.barHidden = hiddenBars[id.uuidString] ?? !BuiltinSites.isBuiltin(id)
         liveSize = nil
-        state.amount = 0
+        if !state.visible { state.amount = 0 }
         state.visible = true
         reposition()
         panel.orderFrontRegardless()
         panel.makeKey()
         watchClicks()
-        // It stretches out of the character and settles with a wobble.
+        // Coming out, it grows from the character and settles with hardly a bounce.
         DispatchQueue.main.async { [state] in
-            withAnimation(.spring(response: 0.55, dampingFraction: 0.5)) { state.amount = 1 }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) { state.amount = 1 }
         }
     }
 
-    func close() {
+    /// Puts the card away. What is playing keeps playing.
+    func close(allowingMini: Bool = true) {
         guard state.visible else { return }
+        if let id = state.entry?.id {
+            keepIfPlaying(id)
+            if allowingMini { offerMini(id) }
+        }
         state.visible = false
         stopWatchingClicks()
         withAnimation(.easeIn(duration: 0.28)) { state.amount = 0 }
@@ -248,11 +395,81 @@ final class WebPanelController: NSObject {
             guard let self, !Task.isCancelled else { return }
             panel.orderOut(nil)
             hideTask = nil
+            // A page that was quit must not stay alive inside the hidden panel.
+            if let id = state.entry?.id, sessions[id] == nil {
+                state.entry = nil
+                state.session = nil
+            }
         }
     }
 
-    /// A click anywhere outside puts the panel away, unless it was pinned. Clicks, not focus, because
-    /// pages can take the keyboard focus on their own.
+    /// Puts it away and leaves it behind the badge, playing or not.
+    private func minimize() {
+        if let id = state.entry?.id { keep(id) }
+        close()
+    }
+
+    /// Stops the page and lets it go.
+    func quit(_ id: UUID) {
+        if mini.id == id { mini.dismiss() }
+        guard let session = sessions.removeValue(forKey: id) else { return }
+        session.webView.pauseAllMediaPlayback(completionHandler: nil)
+        model.backgroundPages.removeAll { $0 == id }
+        guard state.session === session else { return }
+        if state.visible {
+            close()
+        } else {
+            state.entry = nil
+            state.session = nil
+        }
+    }
+
+    /// Lets go of the pages that are no longer in the settings.
+    func prune(keeping ids: Set<UUID>) {
+        for id in Array(sessions.keys) where !BuiltinSites.isBuiltin(id) && !ids.contains(id) { quit(id) }
+    }
+
+    // MARK: Background pages
+
+    private func keep(_ id: UUID) {
+        if sessions[id] != nil, !model.backgroundPages.contains(id) { model.backgroundPages.append(id) }
+    }
+
+    private func keepIfPlaying(_ id: UUID) {
+        sessions[id]?.webView.requestMediaPlaybackState { [weak self] playback in
+            MainActor.assumeIsolated {
+                if playback == .playing { self?.keep(id) }
+            }
+        }
+    }
+
+    /// Shows the latest background page, or puts away whatever is showing. Nothing without one.
+    func toggleBackground() {
+        guard let last = model.backgroundPages.last else { return }
+        if state.visible {
+            close()
+        } else if let id = lastShown, model.backgroundPages.contains(id) {
+            open(id)
+        } else {
+            open(last)
+        }
+    }
+
+    /// Goes to the background page on the left (-1) or right (1) of the last one shown.
+    func show(step: Int) {
+        let pages = model.backgroundPages
+        guard !pages.isEmpty else { return }
+        let current = lastShown.flatMap { pages.firstIndex(of: $0) }
+        let index = current.map { ($0 + step + pages.count) % pages.count } ?? (step > 0 ? 0 : pages.count - 1)
+        open(pages[index])
+    }
+
+    func pauseAll() {
+        sessions.values.forEach { $0.webView.pauseAllMediaPlayback(completionHandler: nil) }
+    }
+
+    /// A click anywhere outside, or a switch to another app, sends the page to the background. Clicks,
+    /// not focus, because pages can take the keyboard focus on their own.
     private func watchClicks() {
         stopWatchingClicks()
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -260,7 +477,16 @@ final class WebPanelController: NSObject {
             guard let self, state.visible,
                   !panel.frame.insetBy(dx: Self.padding, dy: Self.padding).contains(NSEvent.mouseLocation)
             else { return }
-            close()
+            minimize()
+        }
+        // With the keyboard there is no click to see.
+        appSwitchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let other = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                .processIdentifier != ProcessInfo.processInfo.processIdentifier
+            MainActor.assumeIsolated {
+                if other, self?.state.visible == true { self?.minimize() }
+            }
         }
         // Other apps' windows.
         if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { _ in
@@ -268,7 +494,11 @@ final class WebPanelController: NSObject {
         }) { clickMonitors.append(global) }
         // This app's other windows: the character, the input, the settings.
         if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
-            if event.window !== self?.panel { MainActor.assumeIsolated(check) }
+            MainActor.assumeIsolated {
+                // The badge opens and closes the panel by itself.
+                let onBadge = (event.window?.contentView as? CharacterHostView)?.isOnPageIcon(event) == true
+                if event.window !== self?.panel, event.window !== self?.mini.panel, !onBadge { check() }
+            }
             return event
         }) { clickMonitors.append(local) }
     }
@@ -276,12 +506,15 @@ final class WebPanelController: NSObject {
     private func stopWatchingClicks() {
         clickMonitors.forEach(NSEvent.removeMonitor)
         clickMonitors = []
+        if let appSwitchObserver { NSWorkspace.shared.notificationCenter.removeObserver(appSwitchObserver) }
+        appSwitchObserver = nil
     }
 
     // MARK: Placement
 
-    /// Sits against the character's side, bottom edges lined up, and grows upwards.
+    /// Against the character's side, bottom edges lined up, unless it was dragged somewhere else.
     func reposition() {
+        mini.reposition()
         guard let entry = currentEntry else { return }
         let (body, screen) = anchor()
         guard screen != .zero else { return }
@@ -289,15 +522,27 @@ final class WebPanelController: NSObject {
         let gap: CGFloat = 8
         let stored = liveSize ?? CGSize(width: entry.width, height: entry.height)
         // However it was set, never bigger than a sensible window.
-        let size = CGSize(width: min(max(stored.width, 280), 900), height: min(max(stored.height, 360), 1200))
-        let width = min(size.width, screen.width - 2 * gap)
-        let onRight = body.minX - gap - width < screen.minX
-        state.onRight = onRight
-        let y = max(body.minY - pad, screen.minY - pad + 4)
-        let height = min(size.height + 2 * pad, screen.maxY - y)
-        var x = onRight ? body.maxX + gap - pad : body.minX - gap - width - pad
-        x = min(max(x, screen.minX - pad + 4), screen.maxX - width - pad - 4)
-        let frame = NSRect(x: x, y: y, width: width + 2 * pad, height: height)
+        let size = CGSize(width: min(max(stored.width, 280), 1280), height: min(max(stored.height, 360), 1200))
+        let frame: NSRect
+        if let corner = origins[entry.id] {
+            // The screen it was left on, if that is still there.
+            let area = NSScreen.screens.first { $0.frame.contains(NSPoint(x: corner.x + 40, y: corner.y - 20)) }?
+                .visibleFrame ?? screen
+            let width = min(size.width, area.width - 2 * gap)
+            let height = min(size.height, area.height - 2 * gap)
+            frame = NSRect(x: min(max(corner.x, area.minX), area.maxX - width),
+                           y: min(max(corner.y - height, area.minY), area.maxY - height),
+                           width: width, height: height)
+        } else {
+            let width = min(size.width, screen.width - 2 * gap)
+            let onRight = body.minX - gap - width < screen.minX
+            state.onRight = onRight
+            let y = max(body.minY - pad, screen.minY - pad + 4)
+            let height = min(size.height + 2 * pad, screen.maxY - y)
+            var x = onRight ? body.maxX + gap - pad : body.minX - gap - width - pad
+            x = min(max(x, screen.minX - pad + 4), screen.maxX - width - pad - 4)
+            frame = NSRect(x: x, y: y, width: width + 2 * pad, height: height)
+        }
         guard abs(panel.frame.minX - frame.minX) > 0.5 || abs(panel.frame.minY - frame.minY) > 0.5
             || abs(panel.frame.width - frame.width) > 0.5 || abs(panel.frame.height - frame.height) > 0.5
         else { return }
@@ -307,19 +552,163 @@ final class WebPanelController: NSObject {
     private var currentEntry: WebPanelEntry? {
         guard let id = state.entry?.id else { return nil }
         // Follows edits made in the settings while it is open.
-        let latest = model.settings.webPanels.first { $0.id == id }
+        let latest = entry(id)
         if let latest, latest != state.entry {
             DispatchQueue.main.async { [state] in if state.entry?.id == latest.id { state.entry = latest } }
         }
         return latest ?? state.entry
     }
 
-    // MARK: Resizing
+    private func move(to origin: NSPoint) {
+        guard let id = state.entry?.id else { return }
+        origins[id] = NSPoint(x: origin.x, y: origin.y + panel.frame.height)
+        state.floating = true
+        panel.setFrameOrigin(origin)
+    }
+
+    private func snapBack() {
+        guard let id = state.entry?.id else { return }
+        origins[id] = nil
+        state.floating = false
+        saveOrigins()
+        reposition()
+    }
+
+    private func saveOrigins() {
+        let saved = Dictionary(uniqueKeysWithValues: origins.map { ($0.key.uuidString, NSStringFromPoint($0.value)) })
+        UserDefaults.standard.set(saved, forKey: Self.originsKey)
+    }
+
+    // MARK: Picture in picture
+
+    /// Moves a page that was put away into the small window, if a video is playing on it.
+    private func offerMini(_ id: UUID) {
+        guard model.settings.prefs.miniPlayer, id != BuiltinSites.musicID, let session = sessions[id] else { return }
+        session.webView.evaluateJavaScript(MiniPlayer.playingRatio) { [weak self] value, _ in
+            MainActor.assumeIsolated {
+                if let ratio = value as? Double, ratio > 0 { self?.moveToMini(id, session: session, ratio: ratio) }
+            }
+        }
+    }
+
+    private func moveToMini(_ id: UUID, session: WebSession, ratio: Double) {
+        Task { [weak self] in
+            // Once the card has finished leaving.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, openEntryID != id, sessions[id] === session else { return }
+            keep(id)
+            if state.session === session {
+                state.entry = nil
+                state.session = nil
+            }
+            mini.show(id, webView: session.webView, ratio: ratio)
+        }
+    }
+
+    private func observeMiniSetting() {
+        withObservationTracking {
+            state.miniOn = model.settings.prefs.miniPlayer
+            if !model.settings.prefs.miniPlayer { mini.dismiss() }
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeMiniSetting() }
+        }
+    }
+
+    // MARK: Making room for her voice
+
+    private func observeSpeech() {
+        withObservationTracking {
+            duck(model.tts.isSpeaking)
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in self?.observeSpeech() }
+        }
+    }
+
+    /// Turns the pages down quickly while she speaks, and back up slowly a moment after she stops.
+    private func duck(_ on: Bool) {
+        speaking = on
+        guard on, volumeTask == nil else { return }
+        volumeTask = Task { [weak self] in
+            var quiet = 0
+            while let self {
+                if speaking {
+                    quiet = 0
+                    volume = max(0.2, volume - 0.1)
+                } else {
+                    // A short wait, so a pause between two sentences does not swell the music.
+                    quiet += 1
+                    if quiet > 12 { volume = min(1, volume + 0.035) }
+                }
+                applyVolume()
+                if !speaking, volume >= 1 { break }
+                // Kept up while she talks: a new track starts at full volume.
+                try? await Task.sleep(for: .milliseconds(60))
+            }
+            self?.volumeTask = nil
+        }
+    }
+
+    private func applyVolume() {
+        let script = """
+        document.querySelectorAll('video, audio').forEach(function (media) {
+          var level = \(volume);
+          if (media.__noomiFull === undefined) {
+            if (level >= 1) return;
+            media.__noomiFull = media.volume;
+          }
+          media.volume = Math.min(1, media.__noomiFull * level);
+          if (level >= 1) delete media.__noomiFull;
+        });
+        """
+        for session in sessions.values { session.webView.evaluateJavaScript(script, completionHandler: nil) }
+    }
+
+    // MARK: Title bar
+
+    private var hiddenBars: [String: Bool] {
+        UserDefaults.standard.dictionary(forKey: Self.barsKey) as? [String: Bool] ?? [:]
+    }
+
+    private func toggleBar() {
+        guard let id = state.entry?.id else { return }
+        state.barHidden.toggle()
+        var saved = hiddenBars
+        saved[id.uuidString] = state.barHidden
+        UserDefaults.standard.set(saved, forKey: Self.barsKey)
+    }
+
+    // MARK: Size
+
+    /// Between a phone's 9:16 and a video's 16:9.
+    private func toggleShape() {
+        guard let entry = currentEntry else { return }
+        // A page that starts out wide goes back to its own size.
+        let wide = BuiltinSites.entries.first { $0.id == entry.id && $0.width > $0.height }
+            .map { CGSize(width: $0.width, height: $0.height) } ?? WebPanelEntry.landscape
+        save(entry.width > entry.height ? WebPanelEntry.portrait : wide, for: entry.id)
+        // A new shape goes back beside the character, its near edge and bottom lined up with them.
+        snapBack()
+    }
+
+    private func save(_ size: CGSize, for id: UUID) {
+        let width = size.width.rounded(), height = size.height.rounded()
+        if let index = builtins.firstIndex(where: { $0.id == id }) {
+            builtins[index].width = width
+            builtins[index].height = height
+            let sizes = Dictionary(uniqueKeysWithValues: builtins.map {
+                ($0.id.uuidString, NSStringFromSize(NSSize(width: $0.width, height: $0.height)))
+            })
+            UserDefaults.standard.set(sizes, forKey: Self.sizesKey)
+        } else if let index = model.settings.webPanels.firstIndex(where: { $0.id == id }) {
+            model.settings.webPanels[index].width = width
+            model.settings.webPanels[index].height = height
+        }
+    }
 
     private func resize(_ event: ChatResize) {
         guard let entry = currentEntry else { return }
         let pad = Self.padding
-        let screen = anchor().screen
+        let screen = panel.screen?.visibleFrame ?? anchor().screen
         switch event {
         case .begin:
             resizeStart = panel.frame
@@ -327,22 +716,23 @@ final class WebPanelController: NSObject {
             guard let start = resizeStart else { return }
             var width = start.width - 2 * pad
             var height = start.height - 2 * pad
-            switch edge {
-            case .left: width -= dx
-            case .right: width += dx
-            case .top: height += dy
-            }
-            width = min(max(width, 280), min(900, screen.width - 16))
-            height = min(max(height, 360), screen.maxY - start.minY - 2 * pad)
+            width += dx * edge.across
+            height += dy * edge.up
+            width = min(max(width, 280), min(1280, screen.width - 16))
+            // Pulled from the bottom the top stays put, otherwise the bottom does.
+            let room = edge.up < 0 ? start.maxY - screen.minY : screen.maxY - start.minY
+            height = min(max(height, 360), room - 2 * pad)
             liveSize = CGSize(width: width, height: height)
+            // A floating card keeps the edge opposite the one being dragged where it is.
+            if origins[entry.id] != nil {
+                origins[entry.id] = NSPoint(x: edge.across < 0 ? start.maxX - width : start.minX,
+                                            y: edge.up < 0 ? start.maxY : start.minY + height)
+            }
             reposition()
         case .end:
             resizeStart = nil
-            if let size = liveSize,
-               let index = model.settings.webPanels.firstIndex(where: { $0.id == entry.id }) {
-                model.settings.webPanels[index].width = size.width.rounded()
-                model.settings.webPanels[index].height = size.height.rounded()
-            }
+            if let size = liveSize { save(size, for: entry.id) }
+            saveOrigins()
             liveSize = nil
             reposition()
         }
@@ -352,27 +742,25 @@ final class WebPanelController: NSObject {
 // MARK: View
 
 private struct WebPanelRoot: View {
-    let model: AppModel
     let state: WebPanelState
-    var onClose: () -> Void
-    var onResize: (ChatResize) -> Void
+    let actions: WebPanelActions
 
     var body: some View {
         if let entry = state.entry, let session = state.session {
-            Panel(model: model, state: state, entry: entry, session: session, onClose: onClose,
-                  onResize: onResize)
+            Panel(state: state, entry: entry, session: session, actions: actions)
         }
     }
 }
 
 private struct Panel: View {
-    let model: AppModel
-    @Bindable var state: WebPanelState
+    let state: WebPanelState
     let entry: WebPanelEntry
     let session: WebSession
-    var onClose: () -> Void
-    var onResize: (ChatResize) -> Void
+    let actions: WebPanelActions
     @State private var hovering = false
+    @State private var editing = false
+    @State private var typed = ""
+    @FocusState private var addressFocused: Bool
 
     private var amount: Double { state.amount }
     private var cardRadius: CGFloat { 26 }
@@ -383,8 +771,84 @@ private struct Panel: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var card: some View {
-        ZStack(alignment: .topTrailing) {
+    /// Buttons at both ends; the rest of the row moves the card.
+    private var titleBar: some View {
+        ZStack {
+            DragBar(onMove: actions.move, onEnd: actions.moveEnded)
+            controls
+        }
+        .frame(height: Self.barHeight)
+        .background(.black.opacity(0.35))
+    }
+
+    private var controls: some View {
+        HStack(spacing: 8) {
+            button("minus", help: "缩小到后台", action: actions.minimize)
+            button("xmark", help: "关闭，停止播放", action: actions.quit)
+            button("link", help: "查看和修改网址") {
+                typed = session.webView.url?.absoluteString ?? session.url.absoluteString
+                editing.toggle()
+            }
+            if editing {
+                addressField
+            } else {
+                Spacer().allowsHitTesting(false)
+            }
+            // Music has no picture to show.
+            if entry.id != BuiltinSites.musicID {
+                button(state.miniOn ? "pip.fill" : "pip",
+                       help: state.miniOn ? "画中画已开启：收起时小窗播放。点一下关闭" : "画中画已关闭。点一下开启",
+                       action: actions.toggleMini)
+                    .background(state.miniOn ? AnyShapeStyle(.pink) : AnyShapeStyle(.clear), in: .circle)
+            }
+            button(entry.width > entry.height ? "rectangle.portrait" : "rectangle",
+                   help: entry.width > entry.height ? "切到 9:16" : "切到 16:9", action: actions.toggleShape)
+            if state.floating {
+                button("arrow.down.right.and.arrow.up.left", help: "吸附回头像旁", action: actions.snapBack)
+            }
+            button("arrow.clockwise", help: "刷新") { session.reload() }
+        }
+        .padding(.horizontal, 10)
+    }
+
+    /// Return goes there, Esc gives up.
+    private var addressField: some View {
+        TextField("网址或要搜索的内容", text: $typed)
+            .textFieldStyle(.plain)
+            .font(.system(size: 12))
+            .foregroundStyle(.white)
+            .autocorrectionDisabled()
+            .focused($addressFocused)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity)
+            .frame(height: 28)
+            .background(.black.opacity(0.65), in: .capsule)
+            .onSubmit {
+                actions.visit(typed)
+                editing = false
+            }
+            .onExitCommand { editing = false }
+            .onAppear { DispatchQueue.main.async { addressFocused = true } }
+    }
+
+    /// The line in the middle: a click folds the title bar away or brings it back, a drag moves the card.
+    private var grabber: some View {
+        let hidden = state.barHidden
+        return DragBar(onMove: actions.move, onEnd: actions.moveEnded, onClick: actions.toggleBar,
+                       tip: hidden ? "点一下显示标题栏" : "点一下隐藏标题栏")
+            .frame(width: 80, height: hidden ? 16 : 22)
+            .overlay(alignment: hidden ? .top : .center) {
+                Capsule().fill(.white.opacity(0.8)).frame(width: 40, height: 5)
+                    .shadow(color: .black.opacity(0.5), radius: 2)
+                    .padding(.top, hidden ? 4 : 0)
+                    .opacity(hovering ? 1 : 0.5)
+                    .allowsHitTesting(false)
+            }
+            .padding(.top, hidden ? 0 : (Self.barHeight - 22) / 2)
+    }
+
+    private var page: some View {
+        ZStack {
             // A different page is a different view, so the old one never stays underneath.
             WebHost(webView: session.webView)
                 .id(ObjectIdentifier(session))
@@ -399,27 +863,57 @@ private struct Panel: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .allowsHitTesting(false)
             }
-            HStack(spacing: 8) {
-                button("arrow.clockwise", help: "刷新") { session.reload() }
-                button("xmark", help: "关闭", action: onClose)
-            }
-            .padding(10)
-            .opacity(hovering ? 1 : 0.55)
-            .animation(.easeOut(duration: 0.2), value: hovering)
         }
+    }
+
+    private static var barHeight: CGFloat { 44 }
+
+    private var card: some View {
+        // The controls have a row of their own, so they never cover the page.
+        VStack(spacing: 0) {
+            if !state.barHidden { titleBar }
+            page.overlay(alignment: .top) {
+                if state.barHidden {
+                    controls
+                        .padding(.top, 10)
+                        .opacity(hovering ? 1 : 0.55)
+                }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: hovering)
         .clipShape(.rect(cornerRadius: cardRadius, style: .continuous))
         // Frosted glass behind the page; pages with transparent backgrounds let it show through.
         .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: cardRadius)) }
-        .overlay(alignment: state.onRight ? .trailing : .leading) {
-            ResizeHandle(edge: state.onRight ? .right : .left, onResize: onResize).frame(width: 8)
+        // Beside the character only the far side can be pulled; a floating card has both.
+        .overlay(alignment: .leading) {
+            if state.floating || !state.onRight {
+                ResizeHandle(edge: .left, onResize: actions.resize).frame(width: 8)
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if state.floating || state.onRight {
+                ResizeHandle(edge: .right, onResize: actions.resize).frame(width: 8)
+            }
         }
         .overlay(alignment: .top) {
-            ResizeHandle(edge: .top, onResize: onResize).frame(height: 6)
+            ResizeHandle(edge: .top, onResize: actions.resize).frame(height: 6)
         }
+        // Corners, above the buttons. Beside the character the bottom is lined up with it,
+        // so only the far top corner moves; a floating card has all four.
+        .overlay {
+            ForEach(corners, id: \.self) { CornerHandle(edge: $0, onResize: actions.resize) }
+        }
+        .overlay(alignment: .top) { if !editing { grabber } }
+        .onChange(of: entry.id) { editing = false }
         .onHover { hovering = $0 }
-        // It pops out of the character: small and stuck to it at first, overshooting, then settling.
-        .scaleEffect(0.15 + 0.85 * max(0, amount), anchor: state.onRight ? .bottomLeading : .bottomTrailing)
+        // It comes out of the character: small and stuck to it at first.
+        .scaleEffect(0.7 + 0.3 * max(0, amount), anchor: state.onRight ? .bottomLeading : .bottomTrailing)
         .opacity(min(1, max(0, amount) * 2.5))
+    }
+
+    private var corners: [ChatResize.Edge] {
+        if state.floating { return [.topLeft, .topRight, .bottomLeft, .bottomRight] }
+        return [state.onRight ? .topRight : .topLeft]
     }
 
     private func button(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -462,11 +956,62 @@ private struct WebHost: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSView, context: Context) {
+        // SwiftUI may update the card after its page has gone to the small window.
+        if webView.superview?.identifier == MiniPlayer.loan { return }
         view.subviews.filter { $0 !== webView }.forEach { $0.removeFromSuperview() }
         if webView.superview !== view {
             webView.removeFromSuperview()
             webView.frame = view.bounds
+            webView.autoresizingMask = [.width, .height]
             view.addSubview(webView)
         }
+    }
+}
+
+/// The strip at the top that the card is moved by.
+private struct DragBar: NSViewRepresentable {
+    let onMove: (NSPoint) -> Void
+    let onEnd: () -> Void
+    var onClick: () -> Void = {}
+    var tip: String?
+
+    final class BarView: NSView {
+        var onMove: (NSPoint) -> Void = { _ in }
+        var onEnd: () -> Void = {}
+        var onClick: () -> Void = {}
+        private var start = NSPoint.zero
+        private var startOrigin = NSPoint.zero
+        private var dragged = false
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+
+        override func mouseDown(with event: NSEvent) {
+            start = NSEvent.mouseLocation
+            startOrigin = window?.frame.origin ?? .zero
+            dragged = false
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            let now = NSEvent.mouseLocation
+            let dx = now.x - start.x, dy = now.y - start.y
+            // A click on the bar must not count as taking the card away.
+            if !dragged, hypot(dx, dy) < 4 { return }
+            dragged = true
+            onMove(NSPoint(x: startOrigin.x + dx, y: startOrigin.y + dy))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if dragged { onEnd() } else { onClick() }
+        }
+    }
+
+    func makeNSView(context: Context) -> BarView { BarView() }
+
+    func updateNSView(_ view: BarView, context: Context) {
+        view.onMove = onMove
+        view.onEnd = onEnd
+        view.onClick = onClick
+        view.toolTip = tip
     }
 }

@@ -30,6 +30,9 @@ struct SlashInput: Equatable {
 }
 
 enum SlashCommands {
+    /// Starts the id of a command that opens a page.
+    static let sitePrefix = "site:"
+
     /// Splits "/focus 45 write" into the word and the arguments; nil when it is not a slash command.
     static func parse(_ draft: String) -> SlashInput? {
         guard draft.hasPrefix("/"), !draft.hasPrefix("//") else { return nil }
@@ -43,8 +46,8 @@ enum SlashCommands {
 
     /// Every command, the ones that make sense right now first.
     @MainActor
-    static func ordered(for clock: Pomodoro) -> [SlashCommand] {
-        let table: [SlashCommand] = [
+    static func ordered(for clock: Pomodoro, sites: [WebPanelEntry]) -> [SlashCommand] {
+        var table: [SlashCommand] = [
             .init(id: "focus", name: "focus", aliases: ["专注", "番茄", "番茄钟", "开始"], icon: "🍅",
                   title: "开始专注（可带分钟和事情）", usage: "/focus 45 写周报"),
             .init(id: "break", name: "break", aliases: ["休息"], icon: "☕️",
@@ -66,6 +69,22 @@ enum SlashCommands {
             .init(id: "settings", name: "settings", aliases: ["设置"], icon: "⚙️", title: "打开设置"),
             .init(id: "help", name: "help", aliases: ["帮助", "命令"], icon: "❓", title: "列出所有命令"),
         ]
+        // Built-in commands keep their words; a page cannot take one over.
+        var taken = Set(table.flatMap { [$0.name] + $0.aliases })
+        for site in BuiltinSites.entries + sites {
+            let name = site.commandName
+            guard !name.isEmpty, !taken.contains(name) else { continue }
+            let aliases = site.aliasNames.filter { !taken.contains($0) }
+            taken.formUnion([name] + aliases)
+            let title = site.id == BuiltinSites.musicID ? "随机听歌，或搜索并播放"
+                : site.id == BuiltinSites.searchID ? "用 Google 搜索"
+                : site.id == BuiltinSites.openID ? "打开一个网址"
+                : site.searchTemplate != nil ? "打开或搜索 \(site.title)" : "打开 \(site.title)"
+            table.append(.init(id: sitePrefix + site.id.uuidString, name: name, aliases: aliases,
+                               icon: site.icon.flatMap { $0.isEmpty ? nil : String($0.prefix(2)) } ?? "🌐",
+                               title: title, usage: site.id == BuiltinSites.openID ? "/\(name) youtube.com"
+                                   : site.searchTemplate == nil ? nil : "/\(name) 关键词"))
+        }
         let order: [String]
         if clock.isAwaiting {
             order = ["next", "skip", "end", "progress", "focus", "break"]
@@ -74,7 +93,7 @@ enum SlashCommands {
         } else if clock.isActive {
             order = ["pause", "end", "skip", "progress"]
         } else {
-            order = ["focus", "break", "progress", "new", "wardrobe", "history", "stop", "settings", "help"]
+            order = ["focus", "break", "progress", sitePrefix + BuiltinSites.musicID.uuidString, sitePrefix + BuiltinSites.youtubeID.uuidString, sitePrefix + BuiltinSites.searchID.uuidString, sitePrefix + BuiltinSites.openID.uuidString, "new", "wardrobe", "history", "stop", "settings", "help"]
         }
         let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
         return table.enumerated().sorted { a, b in
@@ -85,8 +104,8 @@ enum SlashCommands {
 
     /// The commands that fit what has been typed so far.
     @MainActor
-    static func matches(_ input: SlashInput, clock: Pomodoro) -> [SlashCommand] {
-        let all = ordered(for: clock)
+    static func matches(_ input: SlashInput, clock: Pomodoro, sites: [WebPanelEntry]) -> [SlashCommand] {
+        let all = ordered(for: clock, sites: sites)
         if input.hasArgs { return all.filter { $0.matches(exactly: input.word) } }
         return all.filter { $0.matches(prefix: input.word) }
     }

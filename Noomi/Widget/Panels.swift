@@ -63,12 +63,15 @@ final class CharacterHostView: NSView {
     var onDragEnd: () -> Void = {}
     var onZoom: (CGFloat) -> Void = { _ in }
     var onMedia: () -> Void = {}
+    var onPages: () -> Void = {}
+    var makePageMenu: () -> NSMenu = { NSMenu() }
     var makeMenu: () -> NSMenu = { NSMenu() }
     private let hover: HoverState
     private var start = NSPoint.zero
     private var startOrigin = NSPoint.zero
     private var dragged = false
     private var pressedMedia = false
+    private var pressedPages = false
     private var scrollSum: CGFloat = 0
 
     init(content: NSView, hover: HoverState) {
@@ -96,6 +99,7 @@ final class CharacterHostView: NSView {
         startOrigin = window?.frame.origin ?? .zero
         dragged = false
         pressedMedia = isOnMediaIcon(event)
+        pressedPages = isOnPageIcon(event)
         hover.isPressed = true
     }
 
@@ -113,6 +117,8 @@ final class CharacterHostView: NSView {
         hover.isPressed = false
         if dragged {
             onDragEnd()
+        } else if pressedPages {
+            if isOnPageIcon(event) { onPages() }
         } else if pressedMedia {
             if isOnMediaIcon(event) { onMedia() }
         } else if event.clickCount == 1 {
@@ -120,10 +126,18 @@ final class CharacterHostView: NSView {
             onClick()
         }
         pressedMedia = false
+        pressedPages = false
     }
 
     private func isOnMediaIcon(_ event: NSEvent) -> Bool {
-        let frame = hover.mediaFrame
+        isInside(hover.mediaFrame, event)
+    }
+
+    func isOnPageIcon(_ event: NSEvent) -> Bool {
+        isInside(hover.pageFrame, event)
+    }
+
+    private func isInside(_ frame: CGRect, _ event: NSEvent) -> Bool {
         guard !frame.isEmpty else { return false }
         let point = convert(event.locationInWindow, from: nil)
         // The frame comes from SwiftUI, measured from the top.
@@ -132,7 +146,7 @@ final class CharacterHostView: NSView {
     }
 
     override func rightMouseDown(with event: NSEvent) {
-        NSMenu.popUpContextMenu(makeMenu(), with: event, for: self)
+        NSMenu.popUpContextMenu(isOnPageIcon(event) ? makePageMenu() : makeMenu(), with: event, for: self)
     }
 
     override func scrollWheel(with event: NSEvent) {

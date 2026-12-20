@@ -35,13 +35,40 @@ final class SettingsTabs: NSTabViewController {
                 guard let self, !Task.isCancelled else { return }
                 updates.availableRelease = release
                 updates.status = .complete
-                let about = view.window?.toolbar?.items.first { $0.label == Self.aboutTitle }
-                about?.badge = release == nil ? nil : .indicator
+                markAbout()
             } catch {
                 guard !Task.isCancelled else { return }
                 self?.updates.status = .failed
             }
         }
+    }
+
+    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: tabViewItem)
+        // The dotted icon is not a template, so it is told whether to look selected.
+        markAbout()
+    }
+
+    /// A small dot at the top right of the 关于 icon while there is a newer release. The toolbar's own
+    /// badge is bigger and can't be placed.
+    private func markAbout() {
+        guard let index = tabViewItems.firstIndex(where: { $0.label == Self.aboutTitle }) else { return }
+        let selected = index == selectedTabViewItemIndex
+        let plain = NSImage(systemSymbolName: "info.circle", accessibilityDescription: Self.aboutTitle)
+        guard updates.availableRelease != nil else {
+            tabViewItems[index].image = plain
+            return
+        }
+        let dotted = NSImage(size: NSSize(width: 28, height: 24), flipped: false) { _ in
+            let color: NSColor = selected ? .controlAccentColor : .secondaryLabelColor
+            plain?.withSymbolConfiguration(.init(paletteColors: [color]))?
+                .draw(in: NSRect(x: 4, y: 2, width: 20, height: 20))
+            NSColor.systemRed.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 21, y: 17, width: 6, height: 6)).fill()
+            return true
+        }
+        dotted.accessibilityDescription = "\(Self.aboutTitle)，有新版本"
+        tabViewItems[index].image = dotted
     }
 
     private func add(_ title: String, _ symbol: String, _ view: some View) {

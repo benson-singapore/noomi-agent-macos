@@ -21,11 +21,30 @@ final class TTSService: NSObject {
     private let settings: AppSettings
     private let synthesizer = AVSpeechSynthesizer()
     private var player: AVAudioPlayer?
+    private enum Audio {
+        /// The system voice speaks the words itself.
+        case system
+        /// A whole recording, played once it has all arrived.
+        case file(Task<Data?, Never>)
+        /// Played while it is still arriving.
+        case live(SpeechStream)
+    }
     private struct Sentence {
         let text: String
         let tag: UUID?
-        let audio: Task<Data?, Never>
+        let audio: Audio
     }
+
+    /// Plays streamed speech; `rate` changes its speed without changing its pitch.
+    private let engine = AVAudioEngine()
+    private let node = AVAudioPlayerNode()
+    private let rate = AVAudioUnitTimePitch()
+    private var liveID: UUID?
+    private var liveRate: Double = 0
+    private var liveFrames: AVAudioFramePosition = 0
+    private var liveComplete = false
+    /// After a failed stream the plain request is used for a while.
+    private var streamRetryAt = Date.distantPast
 
     private var queue: [Sentence] = []
     private var activeTag: UUID?
@@ -37,6 +56,8 @@ final class TTSService: NSObject {
         self.settings = settings
         super.init()
         synthesizer.delegate = self
+        engine.attach(node)
+        engine.attach(rate)
     }
 
     /// Something is queued, being synthesised or playing.
@@ -45,6 +66,12 @@ final class TTSService: NSObject {
     /// How far through `speakingText` the voice is, from 0 to 1. Read it on a timer.
     func progress() -> Double {
         if let player, player.duration > 0 { return player.currentTime / player.duration }
+        if liveID != nil, liveRate > 0, let time = node.lastRenderTime, let played = node.playerTime(forNodeTime: time) {
+            // The length is unknown until the last piece is in, so it is guessed from the words.
+            let arrived = Double(liveFrames) / liveRate
+            let length = liveComplete ? arrived : max(arrived, Double(speakingText?.count ?? 0) * 0.22)
+            return length > 0 ? min(1, max(0, Double(played.sampleTime) / played.sampleRate / length)) : 0
+        }
         let length = speakingText?.utf16.count ?? 0
         return length > 0 ? Double(spokenOffset) / Double(length) : 0
     }
@@ -57,9 +84,13 @@ final class TTSService: NSObject {
     /// Adds to the end of the line; audio is fetched right away, even while something else plays.
     func enqueue(_ text: String, tag: UUID? = nil) {
         if worker == nil { lastError = nil }
-        let audio: Task<Data?, Never> = settings.prefs.ttsKind == .system
-            ? Task { nil }
-            : Task { await synthesize(text) }
+        let audio: Audio = if settings.prefs.ttsKind == .system {
+            .system
+        } else if let stream = liveStream(text) {
+            .live(stream)
+        } else {
+            .file(Task { await synthesize(text) })
+        }
         queue.append(Sentence(text: text, tag: tag, audio: audio))
         if worker == nil {
             worker = Task { await drain() }
@@ -80,11 +111,19 @@ final class TTSService: NSObject {
     func stop() {
         worker?.cancel()
         worker = nil
-        queue.forEach { $0.audio.cancel() }
+        queue.forEach { sentence in
+            switch sentence.audio {
+            case .system: break
+            case .file(let task): task.cancel()
+            case .live(let stream): stream.cancel()
+            }
+        }
         queue = []
         activeTag = nil
         player?.stop()
         player = nil
+        endLive()
+        engine.stop()
         synthesizer.stopSpeaking(at: .immediate)
         resume()
         speakingText = nil
@@ -95,12 +134,23 @@ final class TTSService: NSObject {
         while !Task.isCancelled, !queue.isEmpty {
             let sentence = queue.removeFirst()
             activeTag = sentence.tag
-            let data = await sentence.audio.value
-            if Task.isCancelled { return }
-            if settings.prefs.ttsKind == .system {
+            switch sentence.audio {
+            case .system:
                 await speakWithSystem(sentence.text)
-            } else if let data {
-                await play(data, saying: sentence.text)
+            case .file(let task):
+                let data = await task.value
+                if Task.isCancelled { return }
+                if let data { await play(data, saying: sentence.text) }
+            case .live(let stream):
+                let heard = await play(stream, saying: sentence.text)
+                stream.cancel()
+                // Nothing was heard, so it can be asked for again the plain way.
+                if !heard, !Task.isCancelled {
+                    streamRetryAt = Date().addingTimeInterval(300)
+                    let data = await synthesize(sentence.text)
+                    if Task.isCancelled { return }
+                    if let data { await play(data, saying: sentence.text) }
+                }
             }
             if Task.isCancelled { return }
             // Nothing is being said while the next one is fetched.
@@ -110,6 +160,88 @@ final class TTSService: NSObject {
         if Task.isCancelled { return }
         worker = nil
         isSpeaking = false
+        // Lets go of the output device until there is something to say again.
+        engine.stop()
+    }
+
+    /// The server's own streaming address beside the OpenAI-compatible one; nil when it is not worth trying.
+    private func liveStream(_ text: String) -> SpeechStream? {
+        let prefs = settings.prefs
+        guard prefs.ttsKind == .openAI, Date() >= streamRetryAt,
+              var request = try? request(prefs.openAITTSURL, "/v1/audio/speech", json: nil),
+              let url = request.url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.path.hasSuffix("/v1/audio/speech")
+        else { return nil }
+        parts.path = String(parts.path.dropLast("/v1/audio/speech".count)) + "/api/voice/create/ws"
+        parts.scheme = parts.scheme == "http" ? "ws" : "wss"
+        guard let socket = parts.url else { return nil }
+        request.url = socket
+        return SpeechStream(request: request, speaker: prefs.openAITTSVoice, text: String(text.prefix(4096)))
+    }
+
+    /// Plays the pieces as they come. False when none of it could be played.
+    private func play(_ stream: SpeechStream, saying text: String) async -> Bool {
+        let id = UUID()
+        var decoder = ADTSDecoder()
+        var heard = false
+        endLive()
+        do {
+            for try await chunk in stream.chunks {
+                guard let buffer = try decoder.decode(chunk) else { continue }
+                if Task.isCancelled { return true }
+                let gain = Float(settings.prefs.voiceBoost)
+                if gain > 1 { Self.amplify(buffer, by: gain) }
+                if !heard {
+                    engine.connect(node, to: rate, format: buffer.format)
+                    engine.connect(rate, to: engine.mainMixerNode, format: buffer.format)
+                    rate.rate = Float(settings.prefs.speechRate)
+                    try engine.start()
+                    liveID = id
+                    liveRate = buffer.format.sampleRate
+                }
+                liveFrames += AVAudioFramePosition(buffer.frameLength)
+                node.scheduleBuffer(buffer, completionHandler: nil)
+                if !heard {
+                    heard = true
+                    node.play()
+                    player = nil
+                    speakingText = text
+                    isSpeaking = true
+                    if let activeTag { onStart(activeTag) }
+                }
+            }
+        } catch {
+            // What has started is finished below; saying it all again would be worse.
+            if !Task.isCancelled, heard { lastError = describe(error) }
+        }
+        guard heard, !Task.isCancelled else { return heard }
+        liveComplete = true
+        // A moment of silence behind the last piece tells when everything before it has been heard.
+        guard let format = AVAudioFormat(standardFormatWithSampleRate: liveRate, channels: node.outputFormat(forBus: 0).channelCount),
+              let tail = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)
+        else { return true }
+        tail.frameLength = 1024
+        for channel in 0..<Int(format.channelCount) {
+            tail.floatChannelData?[channel].update(repeating: 0, count: 1024)
+        }
+        await withCheckedContinuation { continuation in
+            finished = continuation
+            node.scheduleBuffer(tail, completionCallbackType: .dataPlayedBack) { @Sendable [weak self] _ in
+                Task { @MainActor [weak self] in
+                    // A stopped sentence reports too, possibly after the next one began.
+                    if self?.liveID == id { self?.resume() }
+                }
+            }
+        }
+        if !Task.isCancelled { endLive() }
+        return true
+    }
+
+    private func endLive() {
+        liveID = nil
+        liveFrames = 0
+        liveComplete = false
+        node.stop()
     }
 
     private func speakWithSystem(_ text: String) async {
@@ -147,21 +279,26 @@ final class TTSService: NSObject {
             guard let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat,
                                                 frameCapacity: AVAudioFrameCount(input.length)) else { return nil }
             try input.read(into: buffer)
-            guard let channels = buffer.floatChannelData else { return nil }
-            let knee: Float = 0.8
-            for channel in 0..<Int(buffer.format.channelCount) {
-                for frame in 0..<Int(buffer.frameLength) {
-                    let value = channels[channel][frame] * gain
-                    let size = abs(value)
-                    channels[channel][frame] = size <= knee ? value
-                        : (value < 0 ? -1 : 1) * (knee + (1 - knee) * tanh((size - knee) / (1 - knee)))
-                }
-            }
+            amplify(buffer, by: gain)
             // The file is complete only once the writer has gone.
             try AVAudioFile(forWriting: target, settings: buffer.format.settings).write(from: buffer)
             return try Data(contentsOf: target)
         } catch {
             return nil
+        }
+    }
+
+    /// Raises the samples themselves, with the peaks rounded off.
+    nonisolated private static func amplify(_ buffer: AVAudioPCMBuffer, by gain: Float) {
+        guard let channels = buffer.floatChannelData else { return }
+        let knee: Float = 0.8
+        for channel in 0..<Int(buffer.format.channelCount) {
+            for frame in 0..<Int(buffer.frameLength) {
+                let value = channels[channel][frame] * gain
+                let size = abs(value)
+                channels[channel][frame] = size <= knee ? value
+                    : (value < 0 ? -1 : 1) * (knee + (1 - knee) * tanh((size - knee) / (1 - knee)))
+            }
         }
     }
 

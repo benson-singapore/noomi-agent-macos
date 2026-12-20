@@ -319,7 +319,7 @@ final class LookStore {
 
     // MARK: Loading
 
-    /// Reloads the newest page and, unless a look was picked since 12:05, shows the newest one.
+    /// Rechecks the loaded range and, unless a look was picked since 12:05, shows the newest one.
     func refresh() async {
         guard !isLoading else { return }
         isLoading = true
@@ -327,13 +327,35 @@ final class LookStore {
         defer { isLoading = false }
         do {
             skipped = 0
-            let page = try await fetchLooks(before: nil)
             let known = Set(looks.map(\.id))
-            let added = page.looks.filter { !known.contains($0.id) }.count
-            let fresh = Set(page.looks.map(\.id))
-            let overlaps = page.looks.contains { known.contains($0.id) }
-            looks = (page.looks + looks.filter { !fresh.contains($0.id) }).sorted { $0.date > $1.date }
-            if !overlaps { nextOffset = page.next }
+            let oldest = known.min()
+            var page = try await fetchLooks(before: nil)
+            var refreshed: [Int: Look] = [:]
+            while true {
+                for look in page.looks { refreshed[look.id] = look }
+                guard let oldest, page.next > oldest else { break }
+                let cursor = page.next
+                page = try await fetchLooks(before: cursor)
+                guard page.next < cursor else { throw ServiceError(message: "形象接口分页未前进") }
+            }
+            let fresh = Set(refreshed.keys)
+            let removed = known.subtracting(fresh)
+            let added = fresh.subtracting(known).count
+            for look in looks where (look.photoPath ?? look.thumbPath) !=
+                (refreshed[look.id]?.photoPath ?? refreshed[look.id]?.thumbPath) {
+                pictures[look.id] = nil
+            }
+            looks = refreshed.values.sorted { $0.date > $1.date }
+            nextOffset = page.next
+            favorites.subtract(removed)
+            for id in removed {
+                pictures[id] = nil
+                used[id] = nil
+            }
+            if let activeID, removed.contains(activeID) {
+                self.activeID = nil
+                pickedAt = nil
+            }
             note = "共 \(looks.count) 套，新增 \(added) 套" + (skipped > 0 ? "；\(skipped) 条带标签的消息没找到视频，已跳过" : "")
             lastRefresh = Date()
             error = looks.isEmpty ? "这个话题里还没有带 \(Self.tag) 的内容" : nil
@@ -386,7 +408,7 @@ final class LookStore {
                 lastError = error
             }
         }
-        guard mine == activation else { return }
+        guard mine == activation, looks.contains(where: { $0.id == look.id }) else { return }
         if let lastError, missingCount(look) == look.clips?.count {
             self.error = describe(lastError)
             return
@@ -525,19 +547,13 @@ final class LookStore {
             }
         }
         let tagged = captions.map(\.id).sorted()
-        // A day's album can still be filling up after its caption, so those are read again.
-        let settled = Date().addingTimeInterval(-36 * 3600).timeIntervalSince1970
-
         var result: [Look] = []
         for caption in captions {
             let existing = looks.first { $0.id == caption.id }
-            if var known = existing, caption.date < settled {
-                known.photoPath = caption.media?.url
-                result.append(known)
-                continue
-            }
             // Albums hold at most ten messages with neighbouring ids; the next caption ends this one's.
             let nearby = try await list(["limit": "20", "offset_id": String(caption.id + 11)])
+            guard let caption = nearby.messages.first(where: { $0.id == caption.id }),
+                  caption.text?.contains(Self.tag) == true else { continue }
             let end = tagged.first { $0 > caption.id } ?? Int.max
             var videos: [LookVideo] = []
             for message in nearby.messages.sorted(by: { $0.id < $1.id })
@@ -548,22 +564,16 @@ final class LookStore {
                 videos.append(LookVideo(id: message.id, name: name, path: media.url,
                                         scenes: LookSlot.guess(name).map(\.rawValue)))
             }
-            if var known = existing {
-                known.photoPath = caption.media?.url
-                // Keep the model's scene tags for clips it already sorted.
-                if videos.count > known.clips?.count ?? 0 {
-                    let old = Dictionary(uniqueKeysWithValues: (known.clips ?? []).map { ($0.id, $0) })
-                    known.clips = videos.map { old[$0.id] ?? $0 }
-                    known.tagged = nil
-                }
-                result.append(known)
-                continue
-            }
             guard !videos.isEmpty else { skipped += 1; continue }
+            let old = Dictionary(uniqueKeysWithValues: (existing?.clips ?? []).map { ($0.id, $0) })
+            let hasNewClips = videos.contains { old[$0.id] == nil }
+            for index in videos.indices {
+                if let previous = old[videos[index].id] { videos[index].scenes = previous.scenes }
+            }
             result.append(Look(id: caption.id, date: Date(timeIntervalSince1970: caption.date),
                                text: caption.text ?? "",
                                thumbPath: caption.media?.thumb_url, photoPath: caption.media?.url,
-                               clips: videos))
+                               clips: videos, tagged: hasNewClips ? nil : existing?.tagged))
         }
         return (result.sorted { $0.date > $1.date }, found.next_offset_id ?? 0)
     }

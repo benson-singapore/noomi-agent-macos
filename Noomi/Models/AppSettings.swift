@@ -136,6 +136,8 @@ struct Preferences: Codable {
     var ttsKind = TTSKind.system
     var systemVoice = ""
     var speechRate = 1.0
+    /// How much louder than synthesised her voice is played; the system voice cannot be raised.
+    var voiceBoost = 2.0
     var openAITTSURL = "http://127.0.0.1:61610/v1"
     var openAITTSModel = "tts-1"
     var openAITTSVoice = "zh_female_wenroutaozi_uranus_bigtts"

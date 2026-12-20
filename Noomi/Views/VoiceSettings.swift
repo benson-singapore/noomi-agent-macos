@@ -21,6 +21,11 @@ struct VoiceSettings: View {
                 Slider(value: $settings.prefs.speechRate, in: 0.6...1.6, step: 0.1) {
                     Text("语速 \(settings.prefs.speechRate, specifier: "%.1f")×")
                 }
+                if settings.prefs.ttsKind != .system {
+                    Slider(value: $settings.prefs.voiceBoost, in: 1...4, step: 0.5) {
+                        Text("音量增强 \(settings.prefs.voiceBoost, specifier: "%.1f")×")
+                    }
+                }
             }
             switch settings.prefs.ttsKind {
             case .system:

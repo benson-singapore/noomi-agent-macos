@@ -129,9 +129,49 @@ final class TTSService: NSObject {
         }
     }
 
-    private func play(_ data: Data, saying text: String) async {
+    /// The same sound made louder, as a WAV; nil when it cannot be read. A player's own volume stops
+    /// at the file's level, so the samples themselves are raised, with the peaks rounded off.
+    nonisolated private static func louder(_ data: Data, by gain: Float) -> Data? {
+        let folder = FileManager.default.temporaryDirectory
+        let name = UUID().uuidString
+        let isWave = data.starts(with: Data("RIFF".utf8))
+        let source = folder.appendingPathComponent(name + (isWave ? ".wav" : ".mp3"))
+        let target = folder.appendingPathComponent(name + "-loud.wav")
+        defer {
+            try? FileManager.default.removeItem(at: source)
+            try? FileManager.default.removeItem(at: target)
+        }
         do {
-            let player = try AVAudioPlayer(data: data)
+            try data.write(to: source)
+            let input = try AVAudioFile(forReading: source)
+            guard let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat,
+                                                frameCapacity: AVAudioFrameCount(input.length)) else { return nil }
+            try input.read(into: buffer)
+            guard let channels = buffer.floatChannelData else { return nil }
+            let knee: Float = 0.8
+            for channel in 0..<Int(buffer.format.channelCount) {
+                for frame in 0..<Int(buffer.frameLength) {
+                    let value = channels[channel][frame] * gain
+                    let size = abs(value)
+                    channels[channel][frame] = size <= knee ? value
+                        : (value < 0 ? -1 : 1) * (knee + (1 - knee) * tanh((size - knee) / (1 - knee)))
+                }
+            }
+            // The file is complete only once the writer has gone.
+            try AVAudioFile(forWriting: target, settings: buffer.format.settings).write(from: buffer)
+            return try Data(contentsOf: target)
+        } catch {
+            return nil
+        }
+    }
+
+    private func play(_ data: Data, saying text: String) async {
+        let gain = Float(settings.prefs.voiceBoost)
+        let sound = gain > 1 ? await Task.detached { Self.louder(data, by: gain) }.value ?? data : data
+        // Stopped while it was being prepared.
+        if Task.isCancelled { return }
+        do {
+            let player = try AVAudioPlayer(data: sound)
             player.delegate = self
             // The OpenAI endpoint already synthesises at the chosen speed.
             if settings.prefs.ttsKind == .voiceAPI {

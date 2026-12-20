@@ -9,9 +9,24 @@ enum WidgetStyle: String, Codable, CaseIterable, Identifiable {
 }
 
 enum LLMKind: String, Codable, CaseIterable, Identifiable {
-    case hermes, openAI
+    case claudeCode, codex, hermes, openAI
     var id: String { rawValue }
-    var title: String { self == .hermes ? "Hermes API" : "OpenAI 兼容接口" }
+    /// The command on this Mac that answers, for the kinds that need no server.
+    var localAgent: LocalAgent? {
+        switch self {
+        case .claudeCode: .claude
+        case .codex: .codex
+        case .hermes, .openAI: nil
+        }
+    }
+    var title: String {
+        switch self {
+        case .claudeCode: "Claude Code（本机账号，无需 Key）"
+        case .codex: "Codex（本机账号，无需 Key）"
+        case .hermes: "Hermes API"
+        case .openAI: "OpenAI 兼容接口"
+        }
+    }
 }
 
 enum TTSKind: String, Codable, CaseIterable, Identifiable {
@@ -111,6 +126,10 @@ struct Preferences: Codable {
     var clipMode = ClipMode.smart
     var llmProvider = ""
     var llmModel = ""
+    /// Kept apart from `llmModel`, which names a model on somebody else's server.
+    var claudeModel = "haiku"
+    /// Empty for whatever Codex picks by itself.
+    var codexModel = ""
     var persona = "你是 Noomi，住在用户桌面右下角的小伙伴。性格活泼、俏皮，喜欢陪用户聊天打闹。回复要口语化、简短自然，像朋友说话，少用列表和 Markdown。"
 
     var autoSpeak = true

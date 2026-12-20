@@ -6,6 +6,8 @@ struct AISettings: View {
     @State private var models: [String] = []
     @State private var modelHint = ""
     @State private var testing = false
+    @State private var checked = 0
+    @State private var codexModels: [LocalAgent.Model] = []
 
     var body: some View {
         @Bindable var settings = model.settings
@@ -15,33 +17,37 @@ struct AISettings: View {
                 Picker("类型", selection: $settings.prefs.llmKind) {
                     ForEach(LLMKind.allCases) { Text($0.title).tag($0) }
                 }
-                TextField("地址", text: $settings.prefs.llmBaseURL,
-                          prompt: Text(client.kind == .openAI ? "https://api.example.com/v1" : "http://127.0.0.1:8642"))
-                if client.kind == .openAI {
-                    Text("填写服务商的基础地址，可带 /v1。Noomi 会自动补全 /chat/completions。")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                SecureField("API Key", text: $settings.llmAPIKey, prompt: Text("保存在钥匙串"))
-                if settings.prefs.llmKind == .hermes {
-                    TextField("媒体文件地址", text: $settings.prefs.mediaBaseURL,
-                              prompt: Text("可选，如 http://主机:8650/{path}"))
-                    TextField("Provider", text: $settings.prefs.llmProvider,
-                              prompt: Text("指定模型时必填，如 opencode-go"))
-                }
-                HStack {
-                    TextField("模型", text: $settings.prefs.llmModel,
-                              prompt: Text(client.kind == .openAI ? "选择或输入模型 ID" : "留空使用服务端默认"))
-                    if settings.prefs.llmKind == .openAI, !models.isEmpty {
-                        Menu("选择") {
-                            ForEach(models, id: \.self) { name in
-                                Button(name) { settings.prefs.llmModel = name }
-                            }
-                        }
-                        .fixedSize()
+                if let agent = settings.prefs.llmKind.localAgent {
+                    localSetup(agent)
+                } else {
+                    TextField("地址", text: $settings.prefs.llmBaseURL,
+                              prompt: Text(client.kind == .openAI ? "https://api.example.com/v1" : "http://127.0.0.1:8642"))
+                    if client.kind == .openAI {
+                        Text("填写服务商的基础地址，可带 /v1。Noomi 会自动补全 /chat/completions。")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                }
-                if client.kind == .openAI, !modelHint.isEmpty {
-                    Text(modelHint).font(.caption).foregroundStyle(.secondary)
+                    SecureField("API Key", text: $settings.llmAPIKey, prompt: Text("保存在钥匙串"))
+                    if settings.prefs.llmKind == .hermes {
+                        TextField("媒体文件地址", text: $settings.prefs.mediaBaseURL,
+                                  prompt: Text("可选，如 http://主机:8650/{path}"))
+                        TextField("Provider", text: $settings.prefs.llmProvider,
+                                  prompt: Text("指定模型时必填，如 opencode-go"))
+                    }
+                    HStack {
+                        TextField("模型", text: $settings.prefs.llmModel,
+                                  prompt: Text(client.kind == .openAI ? "选择或输入模型 ID" : "留空使用服务端默认"))
+                        if settings.prefs.llmKind == .openAI, !models.isEmpty {
+                            Menu("选择") {
+                                ForEach(models, id: \.self) { name in
+                                    Button(name) { settings.prefs.llmModel = name }
+                                }
+                            }
+                            .fixedSize()
+                        }
+                    }
+                    if client.kind == .openAI, !modelHint.isEmpty {
+                        Text(modelHint).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 HStack {
                     Button("测试对话", action: test).disabled(testing)
@@ -89,6 +95,57 @@ struct AISettings: View {
                 modelHint = "无法获取模型列表。请检查地址和 API Key，或直接填写模型 ID 后测试对话。"
             }
         }
+    }
+
+    @ViewBuilder
+    private func localSetup(_ agent: LocalAgent) -> some View {
+        @Bindable var settings = model.settings
+        // Read again on every redraw; the button only forces one.
+        let ready = checked >= 0 && agent.isInstalled
+        let outdated = ready && !agent.isCurrent
+        LabeledContent("状态") {
+            HStack {
+                Text(outdated ? "⚠️ 脚本需要更新" : ready ? "✅ 已启用" : "未启用").foregroundStyle(.secondary)
+                Button("重新检查") { checked += 1 }
+            }
+        }
+        HStack {
+            Button(ready ? "复制更新命令" : "复制启用命令") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(agent.installCommand, forType: .string)
+                status = "已复制。打开“终端”，粘贴并回车，然后点“重新检查”。"
+            }
+            Button("打开终端") {
+                NSWorkspace.shared.open(URL(filePath: "/System/Applications/Utilities/Terminal.app"))
+            }
+        }
+        if agent == .claude {
+            Picker("模型", selection: $settings.prefs.claudeModel) {
+                Text("Haiku（快）").tag("haiku")
+                Text("Sonnet").tag("sonnet")
+                Text("Opus（慢，耗额度多）").tag("opus")
+                Text("Fable").tag("fable")
+            }
+        } else {
+            Picker("模型", selection: $settings.prefs.codexModel) {
+                Text("默认").tag("")
+                // A choice made earlier stays visible while the list is loading, or once it is gone from it.
+                let chosen = settings.prefs.codexModel
+                if !chosen.isEmpty, !codexModels.contains(where: { $0.id == chosen }) {
+                    Text(chosen).tag(chosen)
+                }
+                ForEach(codexModels) { Text($0.name).tag($0.id) }
+            }
+            .task(id: checked) {
+                codexModels = (try? await agent.codexModels()) ?? []
+            }
+            if outdated {
+                Text("复制更新命令，在终端运行一次，模型列表就会自动加载。").font(.caption).foregroundStyle(.orange)
+            }
+        }
+        Text("需要本机装好 \(agent.title) 并登录过。用的是你的订阅额度；她只聊天，不运行命令。看不到图片，主动聊天用内置台词。"
+             + (agent == .codex ? "回复是整段一次出来的，会比较慢。" : ""))
+            .font(.caption).foregroundStyle(.secondary)
     }
 
     /// Sends one real message, so the key, provider and model are all exercised.

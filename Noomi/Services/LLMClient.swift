@@ -31,6 +31,8 @@ struct LLMClient {
     var apiKey: String
     var provider: String
     var model: String
+    var claudeModel: String
+    var codexModel: String
 
     func url(_ path: String) throws -> URL {
         var base = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,6 +50,8 @@ struct LLMClient {
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         provider = prefs.llmProvider.trimmingCharacters(in: .whitespaces)
         model = prefs.llmModel.trimmingCharacters(in: .whitespaces)
+        claudeModel = prefs.claudeModel
+        codexModel = prefs.codexModel.trimmingCharacters(in: .whitespaces)
     }
 
     private func request(_ path: String) throws -> URLRequest {
@@ -86,6 +90,11 @@ struct LLMClient {
 
     private func run(messages: [ChatMessage], persona: String, sessionID: String,
                      into continuation: AsyncThrowingStream<LLMEvent, Error>.Continuation) async throws {
+        if let agent = kind.localAgent {
+            return try await agent.run(prompt: Self.transcript(messages),
+                                       system: persona.isEmpty ? "你是一个简洁的助手。" : persona,
+                                       model: agent == .claude ? claudeModel : codexModel, into: continuation)
+        }
         // Pictures go along only with the newest question; earlier ones are in the server's session.
         let recent = Array(messages.suffix(40))
         var wire: [[String: Any]] = recent.enumerated().map { offset, message in
@@ -146,6 +155,18 @@ struct LLMClient {
             try handle(event: event, json: json, into: continuation)
         }
         try Task.checkCancellation()
+    }
+
+    /// The command keeps no session of its own, so the conversation goes along as text.
+    private static func transcript(_ messages: [ChatMessage]) -> String {
+        let lines = messages.suffix(20).map { message in
+            var text = message.text
+            if !(message.media ?? []).isEmpty, message.role == .user { text += "（附了图片，这种接入方式看不到）" }
+            if let note = message.note { text += "（\(note)）" }
+            return (message.role == .user ? "用户：" : "你：") + text
+        }
+        guard lines.count > 1, let latest = lines.last else { return messages.last?.text ?? "" }
+        return "此前的对话：\n" + lines.dropLast().joined(separator: "\n") + "\n\n现在请直接回复下面这句，不要带“你：”：\n" + latest
     }
 
     private func handle(event: String, json: [String: Any],

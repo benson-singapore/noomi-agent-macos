@@ -16,6 +16,8 @@ final class IslandState {
 
 /// The black pill at the top of the screen: Noomi on the left, what she is up to on the right.
 struct IslandView: View {
+    static let captionHeight: CGFloat = 30
+
     let model: AppModel
     let state: IslandState
     var onReply: () -> Void
@@ -28,6 +30,7 @@ struct IslandView: View {
             VStack(spacing: 0) {
                 topRow
                     .frame(height: state.barHeight)
+                if model.call.isActive { callRow }
                 Spacer(minLength: 0)
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
@@ -51,6 +54,8 @@ struct IslandView: View {
     private func tapped() {
         if nudge != nil {
             model.proactive.tap()
+        } else if model.call.isActive {
+            model.call.interrupt()
         } else if state.live != nil {
             onReply()
         }
@@ -134,6 +139,12 @@ struct IslandView: View {
             clockControl(clock)
         } else if let live = state.live {
             switch live {
+            case .listening:
+                Image(systemName: "mic.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.green)
+                    .symbolEffect(.pulse, options: .repeating)
+                    .accessibilityLabel("在听")
             case .thinking: ThinkingDots()
             case .speaking: WaveBars(color: .pink)
             case .working(let emoji): Text(emoji).font(.system(size: 16)).modifier(Wiggle())
@@ -141,6 +152,44 @@ struct IslandView: View {
             case .poked(let emoji): Text(emoji).font(.system(size: 17)).modifier(Wiggle(fast: true))
             case .confused: Text("😵‍💫").font(.system(size: 17)).modifier(Wiggle())
             }
+        }
+    }
+
+    /// What the call is doing or hearing, and the button that hangs up.
+    private var callRow: some View {
+        HStack(spacing: 8) {
+            Text(callCaption)
+                .font(.system(size: 12, weight: .medium, design: .rounded))
+                .foregroundStyle(.white.opacity(0.8))
+                .lineLimit(1)
+                // The newest words matter most while someone is talking.
+                .truncationMode(.head)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.call.end()
+            } label: {
+                Image(systemName: "phone.down.fill")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 30, height: 22)
+                    .background(.red, in: .capsule)
+                    .contentShape(.capsule)
+            }
+            .buttonStyle(.plain)
+            .help("挂断")
+            .accessibilityLabel("挂断")
+        }
+        .padding(.horizontal, 16)
+        .frame(height: Self.captionHeight, alignment: .top)
+    }
+
+    private var callCaption: String {
+        switch model.call.phase {
+        case .preparing: "正在准备语音识别…"
+        case .listening: model.call.heard.isEmpty ? "在听，说吧" : model.call.heard
+        case .thinking: model.call.heard
+        case .speaking: "直接开口就能打断"
+        case nil: ""
         }
     }
 

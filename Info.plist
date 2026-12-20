@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>语音通话时用麦克风听你说话，语音在本机转成文字。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>语音通话时在本机把你说的话转成文字。</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- The model and voice servers are whatever address the user types in settings

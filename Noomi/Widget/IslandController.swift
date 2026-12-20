@@ -71,11 +71,13 @@ final class IslandController: NSObject {
         // The countdown needs room beside the camera housing, or its digits slip under it.
         let clockRoom: CGFloat = showsClock && model.proactive.current == nil ? 2 * Self.clockExtra : 0
         let base = state.hasNotch ? state.notchWidth + 2 * Self.side + clockRoom : 210 + clockRoom
-        return max(state.notchWidth + 60, base + model.settings.prefs.islandExtraWidth)
+        let width = max(state.notchWidth + 60, base + model.settings.prefs.islandExtraWidth)
+        // A call needs room for its line of captions.
+        return model.call.isActive ? max(width, 360) : width
     }
 
     private var targetSize: CGSize {
-        CGSize(width: compactWidth, height: state.barHeight)
+        CGSize(width: compactWidth, height: state.barHeight + (model.call.isActive ? IslandView.captionHeight : 0))
     }
 
     private func frame(for size: CGSize) -> NSRect {

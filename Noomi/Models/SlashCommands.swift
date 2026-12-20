@@ -64,6 +64,7 @@ enum SlashCommands {
             .init(id: "progress", name: "progress", aliases: ["进度", "统计"], icon: "📊", title: "看看进度和今天完成了几个"),
             .init(id: "new", name: "new", aliases: ["新会话"], icon: "✏️", title: "开始新会话"),
             .init(id: "stop", name: "stop", aliases: ["中断", "停止回复"], icon: "✋", title: "停止回复和朗读"),
+            .init(id: "call", name: "call", aliases: ["通话", "打电话", "挂断"], icon: "📞", title: "开始或挂断语音通话"),
             .init(id: "wardrobe", name: "wardrobe", aliases: ["换装", "形象"], icon: "👗", title: "打开快速换装"),
             .init(id: "history", name: "history", aliases: ["记录", "历史", "聊天记录"], icon: "🕘", title: "打开聊天记录"),
             .init(id: "settings", name: "settings", aliases: ["设置"], icon: "⚙️", title: "打开设置"),
@@ -93,7 +94,7 @@ enum SlashCommands {
         } else if clock.isActive {
             order = ["pause", "end", "skip", "progress"]
         } else {
-            order = ["focus", "break", "progress", sitePrefix + BuiltinSites.musicID.uuidString, sitePrefix + BuiltinSites.youtubeID.uuidString, sitePrefix + BuiltinSites.searchID.uuidString, sitePrefix + BuiltinSites.openID.uuidString, "new", "wardrobe", "history", "stop", "settings", "help"]
+            order = ["focus", "break", "progress", sitePrefix + BuiltinSites.musicID.uuidString, sitePrefix + BuiltinSites.youtubeID.uuidString, sitePrefix + BuiltinSites.searchID.uuidString, sitePrefix + BuiltinSites.openID.uuidString, "new", "call", "wardrobe", "history", "stop", "settings", "help"]
         }
         let rank = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
         return table.enumerated().sorted { a, b in

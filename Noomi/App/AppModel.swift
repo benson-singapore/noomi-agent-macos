@@ -31,6 +31,7 @@ final class AppModel {
     let tts: TTSService
     let proactive = Proactive()
     let pomodoro = Pomodoro()
+    let call = VoiceCall()
     /// The last time the user talked to her, poked her or opened the input.
     private(set) var lastInteraction = Date()
 
@@ -117,6 +118,7 @@ final class AppModel {
         looks = LookStore(settings: settings)
         proactive.attach(self)
         pomodoro.attach(self)
+        call.attach(self)
         // The caption moves on the moment the next reply becomes audible.
         tts.onStart = { [weak self] tag in
             guard let self, let index = turns.firstIndex(where: { $0.id == tag }), index > 0 else { return }
@@ -214,7 +216,7 @@ final class AppModel {
             // With a voice on the way, keep "thinking" until it is actually heard.
             return streamingReply?.text.isEmpty == false && !tts.isBusy ? .speaking : .thinking
         }
-        if inputOpen { return .listening }
+        if inputOpen || call.phase == .listening { return .listening }
         if let phase = pomodoro.phase, !pomodoro.paused { return phase == .focus ? .focusing : .resting }
         if let act { return .acting(act) }
         return switch idleSeconds {
@@ -224,6 +226,9 @@ final class AppModel {
         default: .sleepy
         }
     }
+
+    /// A call is spoken whether or not replies are normally read out.
+    private var speaksReplies: Bool { settings.prefs.autoSpeak || call.isActive }
 
     private var client: LLMClient {
         LLMClient(prefs: settings.prefs, apiKey: settings.llmAPIKey)
@@ -284,7 +289,7 @@ final class AppModel {
         else { return }
         // Later questions already in the log are not part of this request.
         let messages = Array(session.messages[...asked])
-        let autoSpeak = settings.prefs.autoSpeak
+        let autoSpeak = speaksReplies
         func speak(_ sentence: String) { tts.enqueue(sentence, tag: id) }
 
         var answer = ""
@@ -502,6 +507,7 @@ final class AppModel {
         case "progress": say(pomodoro.execute(.status))
         case "new": newSession()
         case "stop": stop()
+        case "call": call.toggle()
         case "wardrobe": openWardrobe?()
         case "history": openHistory?()
         case "settings": openSettings?()
@@ -588,11 +594,11 @@ final class AppModel {
         let queued = isGenerating || tts.isBusy
         if queued {
             turns.append(Turn(bubble: Bubble(text: answer), done: true))
-            if speak, settings.prefs.autoSpeak { tts.enqueue(answer) }
+            if speak, speaksReplies { tts.enqueue(answer) }
         } else {
             turns = [Turn(bubble: Bubble(text: answer), done: true)]
             bubbleAge = 0
-            if speak, settings.prefs.autoSpeak { tts.speak(answer) }
+            if speak, speaksReplies { tts.speak(answer) }
         }
     }
 
@@ -637,7 +643,7 @@ final class AppModel {
 
     /// Something is going on that a proactive card must not talk over.
     var isOccupied: Bool {
-        isGenerating || tts.isBusy || inputOpen || isCaptionRunning
+        isGenerating || tts.isBusy || inputOpen || isCaptionRunning || call.isActive
             // No idle chatter while she is keeping you company in a focus round.
             || (pomodoro.phase == .focus && !pomodoro.paused)
     }
@@ -758,6 +764,14 @@ final class AppModel {
     /// What the island should show for the conversation going on, if anything.
     var islandLive: IslandLive? {
         if islandPreview { return .speaking }
+        // A call needs the island whatever the chat animation setting says.
+        if let phase = call.phase {
+            return switch phase {
+            case .preparing, .listening: .listening
+            case .thinking: .thinking
+            case .speaking: .speaking
+            }
+        }
         guard settings.prefs.islandLive else { return nil }
         switch flash {
         case .happy: return .cheer
@@ -788,7 +802,7 @@ final class AppModel {
     }
 
     private func tick() {
-        let busy = isGenerating || tts.isSpeaking || inputOpen
+        let busy = isGenerating || tts.isSpeaking || inputOpen || call.isActive
         idleSeconds = busy ? 0 : idleSeconds + 1
         rotateClips()
         if !mediaBadge.isEmpty {
@@ -854,7 +868,7 @@ final class AppModel {
 
 /// What the conversation looks like from the island.
 enum IslandLive: Equatable {
-    case thinking, working(String), speaking, cheer, poked(String), confused
+    case listening, thinking, working(String), speaking, cheer, poked(String), confused
 }
 
 

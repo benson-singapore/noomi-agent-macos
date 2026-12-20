@@ -97,6 +97,13 @@ struct WidgetView: View {
                         .onDisappear { hover.pageFrame = .zero }
                 }
             }
+            // On a call the phone takes the top of her head; with a countdown there too, it moves below.
+            .overlay(alignment: model.pomodoro.isShowing ? .bottom : .top) {
+                if model.call.isActive {
+                    CallBadge(startedAt: model.call.startedAt, scale: scale)
+                        .offset(y: (model.pomodoro.isShowing ? 9 : -13) * scale)
+                }
+            }
             // The countdown sits on top of her head, in the middle, where nothing can cut it off.
             .overlay(alignment: .top) {
                 if model.pomodoro.isShowing {
@@ -105,13 +112,53 @@ struct WidgetView: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if prefs.showMoodBadge, !model.pomodoro.isShowing {
+                if prefs.showMoodBadge, !model.pomodoro.isShowing, !model.call.isActive {
                     MoodBadge(emoji: model.mood.emoji, size: 24 * scale)
                         .offset(x: 9 * scale, y: -18 * scale)
                 }
             }
             // Keeps the badge above its siblings.
             .zIndex(1)
+    }
+}
+
+/// On a call, and for how long.
+private struct CallBadge: View {
+    let startedAt: Date?
+    var scale: CGFloat
+
+    var body: some View {
+        TimelineView(.periodic(from: startedAt ?? .now, by: 1)) { timeline in
+            HStack(spacing: 3 * scale) {
+                Image(systemName: "phone.fill")
+                    .font(.system(size: 10 * scale, weight: .bold))
+                    .foregroundStyle(.green)
+                if let startedAt {
+                    Text(Self.duration(timeline.date.timeIntervalSince(startedAt)))
+                        .font(.system(size: 13 * scale, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                } else {
+                    Text("接通中")
+                        .font(.system(size: 11 * scale, weight: .bold, design: .rounded))
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8 * scale)
+        .padding(.vertical, 3.5 * scale)
+        .background(.black.opacity(0.78), in: .capsule)
+        .overlay(Capsule().strokeBorder(.green.opacity(0.85), lineWidth: 1.5 * scale))
+        .shadow(color: .black.opacity(0.3), radius: 3, y: 1)
+        .fixedSize()
+        .allowsHitTesting(false)
+    }
+
+    /// "03:07", and "1:02:09" once past the hour.
+    private static func duration(_ interval: TimeInterval) -> String {
+        let total = max(0, Int(interval))
+        let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60)
+        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+            : String(format: "%02d:%02d", minutes, seconds)
     }
 }
 

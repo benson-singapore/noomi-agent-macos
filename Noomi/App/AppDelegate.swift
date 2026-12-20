@@ -59,10 +59,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         observeFullScreenKey()
         observeWardrobeKey()
         observeWebKeys()
+        let interruptKey = hotKeys.add(keyCode: Int(kVK_ANSI_S), modifiers: Int(controlKey | optionKey)) { [model] in
+            model.call.interrupt()
+        }
+        observeCallKey(interruptKey)
         let replayToken = hotKeys.add(keyCode: Int(kVK_ANSI_R), modifiers: Int(controlKey)) { [model] in
             model.replayLatestReply()
         }
         hotKeys.setEnabled(true, [replayToken])
+    }
+
+    /// Held only during a call.
+    private func observeCallKey(_ token: UInt32) {
+        withObservationTracking {
+            _ = hotKeys.setEnabled(model.call.isActive, [token])
+        } onChange: {
+            Task { @MainActor [weak self] in self?.observeCallKey(token) }
+        }
     }
 
     private func observeFullScreenKey() {

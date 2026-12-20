@@ -42,9 +42,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             model.toggleFullScreenVisible()
         }
         observeHotKey()
+        let foldKey = hotKeys.add(keyCode: prefs.foldKeyCode, modifiers: prefs.foldKeyModifiers) { [weak widget] in
+            widget?.web.toggleBackground()
+        }
+        let leftKey = hotKeys.add(keyCode: prefs.leftPanelKeyCode, modifiers: prefs.leftPanelKeyModifiers) { [weak widget] in
+            widget?.web.show(step: -1)
+        }
+        let rightKey = hotKeys.add(keyCode: prefs.rightPanelKeyCode, modifiers: prefs.rightPanelKeyModifiers) { [weak widget] in
+            widget?.web.show(step: 1)
+        }
+        observePanelKeys(foldKey, leftKey, rightKey)
+        let chatKey = hotKeys.add(keyCode: prefs.chatKeyCode, modifiers: prefs.chatKeyModifiers) { [weak widget] in
+            widget?.toggleConversation()
+        }
+        observeChatKey(chatKey)
         observeFullScreenKey()
         observeWardrobeKey()
         observeWebKeys()
+        let replayToken = hotKeys.add(keyCode: Int(kVK_ANSI_R), modifiers: Int(controlKey)) { [model] in
+            model.replayLatestReply()
+        }
+        hotKeys.setEnabled(true, [replayToken])
     }
 
     private func observeFullScreenKey() {
@@ -96,10 +114,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Held only while a page is in the background; otherwise they stay other apps' to use.
+    private func observePanelKeys(_ foldKey: UInt32, _ leftKey: UInt32, _ rightKey: UInt32) {
+        withObservationTracking {
+            let prefs = model.settings.prefs
+            hotKeys.rebind(foldKey, keyCode: prefs.foldKeyCode, modifiers: prefs.foldKeyModifiers)
+            hotKeys.rebind(leftKey, keyCode: prefs.leftPanelKeyCode, modifiers: prefs.leftPanelKeyModifiers)
+            hotKeys.rebind(rightKey, keyCode: prefs.rightPanelKeyCode, modifiers: prefs.rightPanelKeyModifiers)
+            let ok = hotKeys.setEnabled(prefs.panelHotKey && !model.backgroundPages.isEmpty, [foldKey, leftKey, rightKey])
+            DispatchQueue.main.async { [model] in
+                if model.panelKeyConflict == ok { model.panelKeyConflict = !ok }
+            }
+        } onChange: {
+            Task { @MainActor [weak self] in self?.observePanelKeys(foldKey, leftKey, rightKey) }
+        }
+    }
+
+    private func observeChatKey(_ token: UInt32) {
+        withObservationTracking {
+            let prefs = model.settings.prefs
+            hotKeys.rebind(token, keyCode: prefs.chatKeyCode, modifiers: prefs.chatKeyModifiers)
+            let ok = hotKeys.setEnabled(prefs.chatHotKey, [token])
+            DispatchQueue.main.async { [model] in
+                if model.chatKeyConflict == ok { model.chatKeyConflict = !ok }
+            }
+        } onChange: {
+            Task { @MainActor [weak self] in self?.observeChatKey(token) }
+        }
+    }
+
     /// Keeps the registered keys in step with the pages in the settings.
     private func observeWebKeys() {
         withObservationTracking {
             let entries = model.settings.webPanels
+            // A page that was deleted must not keep playing.
+            let ids = Set(entries.map(\.id))
+            DispatchQueue.main.async { [weak self] in self?.widget?.web.prune(keeping: ids) }
             let wanted = Dictionary(uniqueKeysWithValues: entries.filter(\.hasHotKey).map { ($0.id, $0) })
             for (id, key) in webKeys where wanted[id] == nil {
                 hotKeys.remove(key.token)

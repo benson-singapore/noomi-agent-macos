@@ -596,6 +596,13 @@ final class AppModel {
         }
     }
 
+    func replayLatestReply() {
+        guard let reply = chats.current.messages.last(where: {
+            $0.role == .assistant && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }) else { return }
+        speakNow(reply.text)
+    }
+
     /// Reads a reminder out loud now, or as soon as what is being said is finished.
     func speakNow(_ text: String) {
         if isGenerating || tts.isBusy {

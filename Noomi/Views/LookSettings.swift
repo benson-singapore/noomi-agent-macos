@@ -58,6 +58,16 @@ struct LookSettings: View {
                     }
                 }
                 Toggle("在全屏应用上也显示", isOn: $settings.prefs.fullScreenVisible)
+                Toggle("全局快捷键打开聊天内容", isOn: $settings.prefs.chatHotKey)
+                if settings.prefs.chatHotKey {
+                    LabeledContent("快捷键") {
+                        ShortcutRecorder(code: $settings.prefs.chatKeyCode, modifiers: $settings.prefs.chatKeyModifiers,
+                                         label: $settings.prefs.chatKeyLabel)
+                    }
+                    if model.chatKeyConflict {
+                        Text("这个组合已被别的程序占用，请换一个。").font(.footnote).foregroundStyle(.red)
+                    }
+                }
                 Toggle("快捷键切换（全屏时显示 / 隐藏）", isOn: $settings.prefs.fullScreenHotKey)
                 if settings.prefs.fullScreenHotKey {
                     LabeledContent("快捷键") {

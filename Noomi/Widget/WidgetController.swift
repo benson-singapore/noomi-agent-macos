@@ -457,6 +457,13 @@ final class WidgetController: NSObject {
         chatPanel.makeKey()
     }
 
+    /// The card with the conversation already showing; pressed again, it goes away.
+    func toggleConversation() {
+        if model.inputOpen, model.inputStyle == .rich, model.chatExpanded { return closeInput() }
+        openInput(rich: true)
+        model.chatExpanded = true
+    }
+
     private func closeInput() {
         model.inputOpen = false
     }

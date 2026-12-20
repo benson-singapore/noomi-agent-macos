@@ -99,8 +99,8 @@ final class WardrobePanelController: NSObject {
         let emptyList = count == 0
         let columns = max(Self.columns, Int((width - 2 * Self.margin + Self.spacing) / (Self.cell + Self.spacing)))
         let rows = min(Self.maxRows, max(1, (count + columns - 1) / columns))
-        // Rows are portrait + caption; an empty or unconfigured list shows a short note.
-        let body = emptyList ? 90 : CGFloat(rows) * (Self.cell + 8) + CGFloat(rows - 1) * Self.spacing
+        let rowHeight = Self.cell + (state.source == .daily ? 36 : 8)
+        let body = emptyList ? 90 : CGFloat(rows) * rowHeight + CGFloat(rows - 1) * Self.spacing
         return Self.header + body + Self.margin + 6
     }
 
@@ -197,7 +197,8 @@ final class WardrobePanelController: NSObject {
         unwatch()
         let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         let check: () -> Void = { [weak self] in
-            guard let self, state.visible, !panel.frame.contains(NSEvent.mouseLocation) else { return }
+            guard let self, state.visible, panel.attachedSheet == nil,
+                  !panel.frame.contains(NSEvent.mouseLocation) else { return }
             close()
         }
         if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { _ in MainActor.assumeIsolated(check) }) {
@@ -208,7 +209,7 @@ final class WardrobePanelController: NSObject {
             return event
         }) { clickMonitors.append(local) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, state.visible, event.keyCode == 53 else { return event }
+            guard let self, state.visible, panel.attachedSheet == nil, event.keyCode == 53 else { return event }
             close()
             return nil
         }
@@ -228,6 +229,7 @@ private struct WardrobeRoot: View {
     let close: () -> Void
     let resize: (ChatResize) -> Void
     @State private var failure = ""
+    @State private var viewing: Look?
 
     private var looks: LookStore { model.looks }
     private var inUse: Bool { model.settings.prefs.outfitID == Outfit.dailyID }
@@ -246,6 +248,9 @@ private struct WardrobeRoot: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
         .clipShape(.rect(cornerRadius: radius))
+        .sheet(item: $viewing) { look in
+            LookVideos(store: looks, look: look) { choose(look) }
+        }
         .overlay(alignment: .leading) { ResizeHandle(edge: .left, onResize: resize).frame(width: 8) }
         .overlay(alignment: .trailing) { ResizeHandle(edge: .right, onResize: resize).frame(width: 8) }
         .overlay(alignment: .top) { ResizeHandle(edge: .top, onResize: resize).frame(height: 7) }
@@ -332,7 +337,8 @@ private struct WardrobeRoot: View {
             LazyVGrid(columns: gridColumns,
                       spacing: WardrobePanelController.spacing) {
                 ForEach(shown) { look in
-                    WardrobeCard(store: looks, look: look, selected: inUse && look.id == looks.activeID) { choose(look) }
+                    WardrobeCard(store: looks, look: look, selected: inUse && look.id == looks.activeID,
+                                 action: { choose(look) }, showVideos: { viewing = look })
                 }
                 if looks.nextOffset > 0 {
                     Color.clear.frame(height: 1)
@@ -359,17 +365,22 @@ private struct WardrobeCard: View {
     let look: Look
     let selected: Bool
     let action: () -> Void
+    let showVideos: () -> Void
     @State private var image: NSImage?
     @State private var hovering = false
 
     var body: some View {
-        ZStack(alignment: .top) {
-            button
-            FavoriteHeart(store: store, look: look, size: 22)
-                .frame(width: 76, height: 76, alignment: .topLeading)
-                .offset(x: 56, y: 0)
+        VStack(spacing: 4) {
+            ZStack(alignment: .top) {
+                button
+                FavoriteHeart(store: store, look: look, size: 22)
+                    .frame(width: 76, height: 76, alignment: .topLeading)
+                    .offset(x: 56, y: 0)
+            }
+            Button("查看动作", systemImage: "play.circle", action: showVideos)
+                .controlSize(.small)
         }
-        .frame(width: WardrobePanelController.cell, height: WardrobePanelController.cell + 8)
+        .frame(width: WardrobePanelController.cell, height: WardrobePanelController.cell + 36, alignment: .top)
     }
 
     private var button: some View {

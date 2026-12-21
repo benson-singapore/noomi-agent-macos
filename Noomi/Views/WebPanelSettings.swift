@@ -11,12 +11,14 @@ struct WebPanelSettings: View {
         @Bindable var settings = model.settings
         Form {
             Section {
-                LabeledContent("/music、/music 知我", value: "听歌、搜歌")
-                LabeledContent("/youtube、/yt 关键词", value: "看视频、搜视频")
-                LabeledContent("/search 关键词", value: "用 Google 搜索")
+                builtinRow("/music、/music 知我", command: "music")
+                builtinRow("/youtube、/yt 关键词", command: "youtube")
+                builtinRow("/search 关键词", command: "search")
                 LabeledContent("/open 网址", value: "打开任意网页")
             } header: {
                 Text("内置命令")
+            } footer: {
+                Text("三个命令的网址都可以换成自己的，留空就用默认。想让命令支持搜索：在那个网站上搜一次 noomi，把结果页的地址整个粘进来。/music 的自动播放只适配 YouTube Music，换成别的网站后只会打开页面。")
             }
 
             Section {
@@ -138,6 +140,36 @@ struct WebPanelSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+
+    /// A built-in command and the address it opens, which shows the default until one is typed.
+    @ViewBuilder
+    private func builtinRow(_ title: String, command: String) -> some View {
+        let binding = Binding<String>(
+            get: { model.settings.prefs.builtinURLs[command] ?? "" },
+            set: { text in
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    model.settings.prefs.builtinURLs[command] = nil
+                } else {
+                    model.settings.prefs.builtinURLs[command] = text
+                }
+            })
+        LabeledContent(title) {
+            HStack {
+                TextField("", text: binding, prompt: Text(BuiltinSites.defaultURL(command)))
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+                if !binding.wrappedValue.isEmpty {
+                    Button("恢复默认") { binding.wrappedValue = "" }
+                        .buttonStyle(.borderless)
+                }
+            }
+        }
+        let custom = binding.wrappedValue
+        if !custom.isEmpty, WebPanelEntry(url: custom, command: command).resolvedURL == nil {
+            Text("/\(command) 的网址无效，需要以 http:// 或 https:// 开头。").font(.footnote).foregroundStyle(.red)
+        }
     }
 
     private func isTaken(_ entry: WebPanelEntry) -> Bool {

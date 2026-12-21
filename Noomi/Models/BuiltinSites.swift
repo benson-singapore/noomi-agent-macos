@@ -10,7 +10,29 @@ enum BuiltinSites {
     /// Videos and search results are laid out for a desktop, and cramped in anything much smaller.
     private static let desktop = CGSize(width: 1080, height: 840)
 
-    static let entries: [WebPanelEntry] = [
+    /// The addresses the user put in place of the built-in ones, by command word. Kept in step with
+    /// the preferences by `AppSettings`. `/open` has none: it takes whatever address is typed.
+    static var overrides: [String: String] = [:]
+
+    /// The commands whose page can be changed.
+    static let replaceable = ["music", "youtube", "search"]
+
+    /// The built-in pages, each with the user's own address if there is one.
+    static var entries: [WebPanelEntry] {
+        base.map { entry in
+            var entry = entry
+            if let command = entry.command, replaceable.contains(command),
+               let custom = overrides[command]?.trimmingCharacters(in: .whitespacesAndNewlines), !custom.isEmpty {
+                entry.url = custom
+            }
+            return entry
+        }
+    }
+
+    /// The address a built-in page starts with, before anything is changed.
+    static func defaultURL(_ command: String) -> String { base.first { $0.command == command }?.url ?? "" }
+
+    private static let base: [WebPanelEntry] = [
         WebPanelEntry(id: musicID, name: "音乐", url: "https://music.youtube.com/search?q=noomi",
                       width: WebPanelEntry.portrait.width, height: WebPanelEntry.portrait.height,
                       glassBackground: false, command: "music", aliases: "音乐 听歌", icon: "🎵"),

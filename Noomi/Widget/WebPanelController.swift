@@ -293,7 +293,12 @@ final class WebPanelController: NSObject {
     }
 
     func entry(_ id: UUID) -> WebPanelEntry? {
-        builtins.first { $0.id == id } ?? model.settings.webPanels.first { $0.id == id }
+        // The size is remembered here; the address may have been changed since.
+        if var builtin = builtins.first(where: { $0.id == id }) {
+            if let current = BuiltinSites.entries.first(where: { $0.id == id }) { builtin.url = current.url }
+            return builtin
+        }
+        return model.settings.webPanels.first { $0.id == id }
     }
 
     // MARK: Opening and closing
@@ -307,6 +312,11 @@ final class WebPanelController: NSObject {
         guard let entry = entry(id) else { return }
         if id == BuiltinSites.musicID {
             // With no words, something at random from the front page.
+            if !query.isEmpty, entry.searchURL(query) == nil {
+                open(id)
+                model.say("这个音乐页的地址还不能搜索：在设置里把它换成搜 noomi 得到的结果页地址就行。")
+                return
+            }
             guard let url = query.isEmpty ? entry.resolvedURL : entry.searchURL(query) else { return }
             open(id, loading: url)
             sessions[id]?.autoplay = BuiltinSites.autoplay(random: query.isEmpty)

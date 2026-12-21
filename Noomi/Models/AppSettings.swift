@@ -153,6 +153,8 @@ struct Preferences: Codable {
     var codexModel = ""
     var persona = "你是 Noomi，住在用户桌面右下角的小伙伴。性格活泼、俏皮，喜欢陪用户聊天打闹。回复要口语化、简短自然，像朋友说话，少用列表和 Markdown。"
 
+    /// Addresses for /music, /youtube and /search in place of the built-in ones, by command word.
+    var builtinURLs: [String: String] = [:]
     /// The model may use the app's commands, and is told what is playing.
     var aiActions = true
 
@@ -177,7 +179,10 @@ final class AppSettings {
     private static let key = "preferences"
 
     var prefs: Preferences {
-        didSet { save() }
+        didSet {
+            BuiltinSites.overrides = prefs.builtinURLs
+            save()
+        }
     }
 
     var llmAPIKey: String {
@@ -201,7 +206,9 @@ final class AppSettings {
     private var webSaveTask: Task<Void, Never>?
 
     init() {
-        prefs = Self.load()
+        let saved = Self.load()
+        prefs = saved
+        BuiltinSites.overrides = saved.builtinURLs
         webPanels = Self.loadWebPanels()
         llmAPIKey = KeychainStore.get(account: "llm")
         ttsAPIKey = KeychainStore.get(account: "tts")

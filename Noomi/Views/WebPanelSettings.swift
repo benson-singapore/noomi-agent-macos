@@ -136,7 +136,7 @@ struct WebPanelSettings: View {
             } header: {
                 Text("登录状态")
             } footer: {
-                Text("把 Chrome 里的登录状态复制过来，只读取 YouTube、Google 和上面这些页面的 Cookie。读的是最近使用的 Chrome 用户；系统询问能否读取钥匙串里的 Chrome Safe Storage 时，请点“始终允许”。")
+                Text("把 Chrome 里的登录状态复制过来，只读取 YouTube、Google 和上面这些页面的 Cookie。读的是最近使用的 Chrome 用户。第一次需要在文件窗口点“打开”授权，并输入电脑密码允许读取钥匙串里的 Chrome Safe Storage（请点“始终允许”），之后不会再问。")
             }
         }
         .formStyle(.grouped)
@@ -177,36 +177,17 @@ struct WebPanelSettings: View {
             .contains { $0.id == SlashCommands.sitePrefix + entry.id.uuidString }
     }
 
-    /// Says why the system said no and how to get past it. Returns the file if one was picked.
+    /// macOS keeps other apps' data out of reach, so the user points at Chrome's Cookies file once.
+    /// It is remembered afterwards. Returns the file if one was picked.
     private func askForAccess(to file: URL) -> URL? {
-        let alert = NSAlert()
-        alert.messageText = "需要你授权才能读取 Chrome 的登录状态"
-        alert.informativeText = """
-        macOS 不允许 Noomi 自己读取其他应用的数据。两种办法任选一种：
-
-        1. 选择文件（推荐）：在弹出的窗口里点 Cookies，再点“打开”。只开放这一个文件。
-
-        2. 完全磁盘访问权限：在系统设置里添加并打开 Noomi，然后重启 Noomi 再导入。这会让 Noomi 能读取整个磁盘。
-        """
-        alert.addButton(withTitle: "选择 Cookies 文件")
-        alert.addButton(withTitle: "打开系统设置")
-        alert.addButton(withTitle: "取消")
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            let panel = NSOpenPanel()
-            panel.message = "点选 Cookies 文件（没有后缀的那个），再点“打开”"
-            panel.directoryURL = file.deletingLastPathComponent()
-            panel.allowsMultipleSelection = false
-            if panel.runModal() == .OK { return panel.url }
-            cookieStatus = "已取消，没有导入。"
-        case .alertSecondButtonReturn:
-            if let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") {
-                NSWorkspace.shared.open(settings)
-            }
-            cookieStatus = "在“完全磁盘访问权限”里打开 Noomi，重启 Noomi 后再点导入。"
-        default:
-            cookieStatus = "没有授权，没有导入。"
-        }
+        let panel = NSOpenPanel()
+        panel.message = "macOS 需要你授权一次：已选中 Chrome 的 Cookies 文件，直接点“打开”即可（只开放这一个文件，之后不用再选）。"
+        panel.prompt = "打开"
+        panel.directoryURL = file
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK { return panel.url }
+        cookieStatus = "已取消，没有导入。"
         return nil
     }
 

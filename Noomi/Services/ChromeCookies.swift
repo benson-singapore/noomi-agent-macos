@@ -41,12 +41,41 @@ enum ChromeCookies {
         return file
     }
 
+    private static let bookmarkKey = "chromeCookiesBookmark"
+
+    /// The file the user picked before, if it is still the one to read.
+    private static func remembered(for file: URL) -> URL? {
+        guard let data = UserDefaults.standard.data(forKey: bookmarkKey) else { return nil }
+        var stale = false
+        guard let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, bookmarkDataIsStale: &stale),
+              url.path == file.path
+        else { return nil }
+        return url
+    }
+
+    private static func remember(_ url: URL) {
+        let data = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
+        UserDefaults.standard.set(data, forKey: bookmarkKey)
+    }
+
     /// Returns how many cookies were written. `hosts` are the addresses of the user's own pages.
+    /// Without a `picked` file, the one chosen earlier is used; if there is none, `Failure.blocked` asks for it.
     @MainActor
     static func importCookies(from picked: URL? = nil, hosts: [String]) async throws -> Int {
-        let file = try picked ?? cookieFile()
+        let standard = try cookieFile()
+        let file = picked ?? remembered(for: standard) ?? standard
+        let scoped = file.startAccessingSecurityScopedResource()
+        defer { if scoped { file.stopAccessingSecurityScopedResource() } }
         // Off the main thread: the Keychain question blocks until it is answered.
-        let cookies = try await Task.detached { try read(file, hosts: hosts) }.value
+        let cookies: [HTTPCookie]
+        do {
+            cookies = try await Task.detached { try read(file, hosts: hosts) }.value
+        } catch Failure.blocked(let denied) {
+            // A stale pick is dropped so the next try asks afresh.
+            UserDefaults.standard.removeObject(forKey: bookmarkKey)
+            throw Failure.blocked(denied)
+        }
+        if picked != nil { remember(file) }
         let store = WKWebsiteDataStore.default().httpCookieStore
         for cookie in cookies { await store.setCookie(cookie) }
         return cookies.count

@@ -137,6 +137,7 @@ struct OutfitEditor: View {
         VStack(alignment: .leading, spacing: 14) {
             if outfit.isBuiltIn {
                 Text("\(outfit.name)的形象视频").font(.headline)
+                framingControls(outfit)
                 ScrollView { actionTiles(outfit) }
                     .frame(height: 380)
             } else {
@@ -236,6 +237,7 @@ struct OutfitEditor: View {
             }
             Text("她会按场景轮流播放：待机/说话、思考、工作、开心、伸懒腰、撒娇、展示。导入时按文件名猜了场景，可以在每段下面修改；一个场景有几段就轮着播。")
                 .font(.caption).foregroundStyle(.secondary)
+            framingControls(outfit)
             ScrollView {
                 if outfit.actions.isEmpty {
                     VStack(spacing: 6) {
@@ -268,7 +270,7 @@ struct OutfitEditor: View {
 
     private func tile(_ clip: OutfitClip, outfit: Outfit) -> some View {
         VStack(spacing: 5) {
-            AvatarView(url: library.mediaFileURL(clip.file, for: outfit))
+            AvatarView(url: library.mediaFileURL(clip.file, for: outfit), framing: outfit.framing)
                 .frame(width: 150, height: 150)
                 .background(.white)
                 .clipShape(.rect(cornerRadius: 14))
@@ -292,6 +294,34 @@ struct OutfitEditor: View {
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
             } else {
                 sceneMenu(clip)
+            }
+        }
+    }
+
+    // MARK: Framing and sorting
+
+    /// Two sliders for all of the outfit's media: how large, and which part of the picture is in view.
+    private func framingControls(_ outfit: Outfit) -> some View {
+        let zoom = Binding(get: { outfit.zoom ?? Outfit.defaultZoom },
+                           set: { library.setFraming(id, zoom: $0, focusY: library.outfit(id).focusY, persist: false) })
+        let focus = Binding(get: { outfit.focusY ?? Outfit.defaultFocusY },
+                            set: { library.setFraming(id, zoom: library.outfit(id).zoom, focusY: $0, persist: false) })
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 16) {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus.magnifyingglass").foregroundStyle(.secondary).help("放大")
+                    Slider(value: zoom, in: 1...2) { if !$0 { library.persist() } }
+                }
+                HStack(spacing: 6) {
+                    // To the right the picture moves up, so more of the lower body shows.
+                    Image(systemName: "arrow.up.and.down").foregroundStyle(.secondary).help("上下移动")
+                    Slider(value: focus, in: 0...1) { if !$0 { library.persist() } }
+                }
+                Button("默认") { library.setFraming(id, zoom: nil, focusY: nil) }
+                    .disabled(!outfit.isAdjusted)
+            }
+            if (outfit.zoom ?? Outfit.defaultZoom) <= 1.001 {
+                Text("放大之后才能上下移动。").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

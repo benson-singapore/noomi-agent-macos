@@ -172,26 +172,17 @@ struct LookVideos: View {
     @Environment(\.dismiss) private var dismiss
     @State private var clips: [LookClip] = []
     @State private var loading = true
+    @State private var dragging = false
+    @State private var zoom = LookVideo.defaultZoom
+    @State private var focusY = LookVideo.defaultFocusY
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("\(look.title)的形象视频").font(.headline)
                 Spacer()
-                // Short clips cut off at the waist; the whole set can be shown whole.
-                Picker("显示范围", selection: Binding(
-                    get: { clips.allSatisfy { $0.video.crop == .whole } && !clips.isEmpty ? ClipCrop.whole : .upper },
-                    set: {
-                        store.setCrop(look.id, $0)
-                        clips = store.clips(look)
-                    })) {
-                    ForEach(ClipCrop.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .disabled(clips.isEmpty)
             }
+            framingControls
             Text(look.summary)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -237,7 +228,56 @@ struct LookVideos: View {
         .task {
             clips = store.clips(look)
             loading = false
+            zoom = clips.first?.video.zoom ?? LookVideo.defaultZoom
+            focusY = clips.first?.video.focusY ?? LookVideo.defaultFocusY
         }
+    }
+
+    /// Two sliders for the whole set: how large, and which part of the picture is in view.
+    private var framingControls: some View {
+        HStack(spacing: 16) {
+            slider("放大", systemImage: "plus.magnifyingglass", value: $zoom, range: 1...2)
+            // To the right the picture moves up, so more of the lower body shows.
+            slider("上下", systemImage: "arrow.up.and.down", value: $focusY, range: 0...1)
+            Button("默认") {
+                zoom = LookVideo.defaultZoom
+                focusY = LookVideo.defaultFocusY
+                store.setFraming(look.id, zoom: nil, focusY: nil)
+                clips = store.clips(look)
+            }
+            .disabled(clips.isEmpty || !clips.contains { $0.video.isAdjusted })
+            .help("回到每个场景各自的默认取景")
+        }
+        .disabled(clips.isEmpty)
+    }
+
+    private func slider(_ title: String, systemImage: String, value: Binding<Double>,
+                        range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: systemImage).foregroundStyle(.secondary).help(title)
+            Slider(value: value, in: range) { editing in
+                dragging = editing
+                if !editing { commitFraming() }
+            }
+            // Only while being dragged: setting the sliders up from the saved values is not a change.
+            .onChange(of: value.wrappedValue) { if dragging { preview() } }
+        }
+    }
+
+    /// Shows the sliders' values on the clips while they are dragged; nothing is saved yet.
+    private func preview() {
+        clips = clips.map { clip in
+            var clip = clip
+            clip.video.zoom = zoom
+            clip.video.focusY = focusY
+            clip.video.crop = nil
+            return clip
+        }
+    }
+
+    private func commitFraming() {
+        store.setFraming(look.id, zoom: zoom, focusY: focusY)
+        clips = store.clips(look)
     }
 }
 

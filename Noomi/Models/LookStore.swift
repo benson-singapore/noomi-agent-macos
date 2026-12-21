@@ -101,11 +101,24 @@ struct LookVideo: Codable, Identifiable, Equatable {
 
     var slots: [LookSlot] { scenes.compactMap(LookSlot.init(rawValue:)) }
 
-    /// How much of the picture to show; unset is the upper body, as the situation's framing has it.
+    /// Set by an earlier version: shows the whole picture. Replaced by `zoom` and `focusY`.
     var crop: ClipCrop?
+    /// Chosen by the user for the whole look. Unset, each situation has its own framing.
+    var zoom: Double?
+    /// Which part of the picture stays in view, from the top (0) to the bottom (1).
+    var focusY: Double?
+
+    static let defaultZoom = 1.25
+    static let defaultFocusY = 0.1
+
+    var isAdjusted: Bool { zoom != nil || focusY != nil }
 
     func framing(for slot: LookSlot) -> AvatarView.Framing {
-        crop == .whole ? .init(whole: true) : slot.framing
+        if isAdjusted {
+            return .init(zoom: CGFloat(zoom ?? Self.defaultZoom),
+                         focus: CGPoint(x: 0.5, y: focusY ?? Self.defaultFocusY))
+        }
+        return crop == .whole ? .init(whole: true) : slot.framing
     }
 
     var label: String {
@@ -303,12 +316,15 @@ final class LookStore {
         save()
     }
 
-    /// Chooses how much of every clip of a look is shown.
-    func setCrop(_ lookID: Int, _ crop: ClipCrop) {
+    /// Sets how large the clips of a look are and which part of them is in view, all alike.
+    /// `nil` for both goes back to the framing each situation has by itself.
+    func setFraming(_ lookID: Int, zoom: Double?, focusY: Double?) {
         guard let index = looks.firstIndex(where: { $0.id == lookID }) else { return }
         looks[index].clips = looks[index].clips?.map { clip in
             var clip = clip
-            clip.crop = crop == .upper ? nil : crop
+            clip.crop = nil
+            clip.zoom = zoom
+            clip.focusY = focusY
             return clip
         }
         save()
@@ -596,6 +612,12 @@ final class LookStore {
                 if let previous = old[videos[index].id] {
                     videos[index].scenes = previous.scenes
                     videos[index].crop = previous.crop
+                    videos[index].zoom = previous.zoom
+                    videos[index].focusY = previous.focusY
+                } else if let sibling = old.values.first {
+                    // A clip that came later is framed like the rest.
+                    videos[index].zoom = sibling.zoom
+                    videos[index].focusY = sibling.focusY
                 }
             }
             result.append(Look(id: caption.id, date: Date(timeIntervalSince1970: caption.date),

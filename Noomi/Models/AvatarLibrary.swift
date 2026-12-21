@@ -45,6 +45,19 @@ struct Outfit: Codable, Identifiable, Equatable {
     var coverFile: String?
     var customCover: Bool?
     var clips: [OutfitClip]?
+    /// Chosen by the user for all of the outfit's media. Unset, they are shown as they are.
+    var zoom: Double?
+    /// Which part of the picture stays in view, from the top (0) to the bottom (1).
+    var focusY: Double?
+
+    static let defaultZoom = 1.0
+    static let defaultFocusY = 0.5
+
+    var isAdjusted: Bool { zoom != nil || focusY != nil }
+
+    var framing: AvatarView.Framing {
+        .init(zoom: CGFloat(zoom ?? Self.defaultZoom), focus: CGPoint(x: 0.5, y: focusY ?? Self.defaultFocusY))
+    }
 
     var isBuiltIn: Bool { Self.builtIns.contains { $0.id == id } }
     var actions: [OutfitClip] { clips ?? [] }
@@ -79,6 +92,13 @@ final class AvatarLibrary {
 
     private let folder = AppPaths.support.appendingPathComponent("avatars", isDirectory: true)
     private var indexURL: URL { folder.appendingPathComponent("outfits.json") }
+    /// What was changed on the bundled outfits, which are not stored with the others.
+    private var tweaksURL: URL { folder.appendingPathComponent("builtin-tweaks.json") }
+
+    private struct Tweak: Codable {
+        var zoom: Double?
+        var focusY: Double?
+    }
 
     /// What the pickers and drops accept.
     static let acceptedTypes: [UTType] = [.movie, .mpeg4Movie, .quickTimeMovie, .image, .gif]
@@ -89,6 +109,14 @@ final class AvatarLibrary {
         if let data = try? Data(contentsOf: indexURL),
            let saved = try? JSONDecoder().decode([Outfit].self, from: data) {
             outfits += saved.filter { !$0.isBuiltIn }
+        }
+        if let data = try? Data(contentsOf: tweaksURL),
+           let tweaks = try? JSONDecoder().decode([String: Tweak].self, from: data) {
+            for index in outfits.indices where outfits[index].isBuiltIn {
+                guard let tweak = tweaks[outfits[index].id] else { continue }
+                outfits[index].zoom = tweak.zoom
+                outfits[index].focusY = tweak.focusY
+            }
         }
     }
 
@@ -253,6 +281,17 @@ final class AvatarLibrary {
         save()
     }
 
+    /// Sets how large the outfit's media are and which part is in view. `nil` for both undoes it.
+    /// Dragging a slider passes `persist: false`; the value is written when it is let go.
+    func setFraming(_ id: String, zoom: Double?, focusY: Double?, persist: Bool = true) {
+        guard let index = outfits.firstIndex(where: { $0.id == id }) else { return }
+        outfits[index].zoom = zoom
+        outfits[index].focusY = focusY
+        if persist { save() }
+    }
+
+    func persist() { save() }
+
     func rename(clip: String, in id: String, to name: String) {
         guard let index = outfits.firstIndex(where: { $0.id == id }),
               let position = outfits[index].actions.firstIndex(where: { $0.id == clip }) else { return }
@@ -324,5 +363,11 @@ final class AvatarLibrary {
         if let data = try? JSONEncoder().encode(outfits.filter { !$0.isBuiltIn }) {
             try? data.write(to: indexURL, options: .atomic)
         }
+        var tweaks: [String: Tweak] = [:]
+        for outfit in outfits where outfit.isBuiltIn {
+            guard outfit.isAdjusted else { continue }
+            tweaks[outfit.id] = Tweak(zoom: outfit.zoom, focusY: outfit.focusY)
+        }
+        if let data = try? JSONEncoder().encode(tweaks) { try? data.write(to: tweaksURL, options: .atomic) }
     }
 }

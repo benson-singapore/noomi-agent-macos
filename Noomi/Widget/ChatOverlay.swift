@@ -233,7 +233,7 @@ struct CornerHandle: View {
 }
 
 /// Lets the card be dragged by its empty areas; buttons and text keep their own clicks.
-private struct WindowDragArea: NSViewRepresentable {
+struct WindowDragArea: NSViewRepresentable {
     final class DragView: NSView {
         override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }

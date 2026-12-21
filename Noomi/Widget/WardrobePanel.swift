@@ -12,7 +12,7 @@ final class WardrobeState {
 }
 
 /// A frosted card of every look, opened by a shortcut at the pointer: pick one and she changes.
-final class WardrobePanelController: NSObject {
+final class WardrobePanelController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private let panel = FloatingPanel()
     private let state = WardrobeState()
@@ -34,6 +34,7 @@ final class WardrobePanelController: NSObject {
         self.model = model
         super.init()
         panel.allowsKey = true
+        panel.delegate = self
         let host = FirstMouseHostingView(rootView: WardrobeRoot(model: model, state: state, close: { [weak self] in self?.close() },
                                                                   resize: { [weak self] in self?.resize($0) }))
         host.sizingOptions = []
@@ -113,9 +114,15 @@ final class WardrobePanelController: NSObject {
     }
 
     private var origin = NSPoint.zero
-    /// Top-left of the card once it has been resized, so that it no longer follows the pointer.
+    /// Keep the top-left fixed when the list changes after a move or resize.
     private var corner: NSPoint?
+    private var placing = false
     private var resizeStart: NSRect?
+
+    func windowDidMove(_ notification: Notification) {
+        guard state.visible, !placing, resizeStart == nil else { return }
+        corner = NSPoint(x: panel.frame.minX, y: panel.frame.maxY)
+    }
 
     private var width: CGFloat { max(Self.width, model.settings.prefs.wardrobeWidth ?? 0) }
 
@@ -157,8 +164,8 @@ final class WardrobePanelController: NSObject {
 
     private func reposition() {
         let pointer = origin
-        let screen = (NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main)?.visibleFrame ?? .zero
-        guard screen != .zero else { return }
+        let display = corner == nil ? NSScreen.screens.first { $0.frame.contains(pointer) } : panel.screen
+        guard let screen = (display ?? NSScreen.main)?.visibleFrame else { return }
         let size = CGSize(width: min(width, screen.width - 16),
                           height: min(model.settings.prefs.wardrobeHeight ?? height, screen.height - 16))
         var x = pointer.x - size.width / 2
@@ -171,7 +178,10 @@ final class WardrobePanelController: NSObject {
         x = min(max(x, screen.minX + 8), screen.maxX - size.width - 8)
         y = min(max(y, screen.minY + 8), screen.maxY - size.height - 8)
         let frame = NSRect(origin: NSPoint(x: x, y: y), size: size).integral
-        if frame != panel.frame { panel.setFrame(frame, display: true) }
+        guard frame != panel.frame else { return }
+        placing = true
+        panel.setFrame(frame, display: true)
+        placing = false
     }
 
     /// The card grows or shrinks with the number of looks.
@@ -246,6 +256,7 @@ private struct WardrobeRoot: View {
         .padding(.horizontal, WardrobePanelController.margin)
         .padding(.bottom, WardrobePanelController.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background { WindowDragArea() }
         .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
         .clipShape(.rect(cornerRadius: radius))
         .sheet(item: $viewing) { look in
@@ -273,7 +284,9 @@ private struct WardrobeRoot: View {
                               count: looks.favoriteCount, glass: true)
                 if looks.isLoading { ProgressView().controlSize(.small) }
             }
-            Spacer()
+            WindowDragArea()
+                .frame(minWidth: 24)
+                .help("拖动这里可以移动换装窗口")
             if source == .daily {
                 if let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
                     Button("换回今日") { choose(newest) }
@@ -317,36 +330,39 @@ private struct WardrobeRoot: View {
                   spacing: WardrobePanelController.spacing)]
     }
 
+    private func outfitGrid<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+        GeometryReader { viewport in
+            ScrollView(showsIndicators: false) {
+                LazyVGrid(columns: gridColumns, spacing: WardrobePanelController.spacing, content: content)
+                    .padding(.vertical, 2)
+                    .frame(minHeight: viewport.size.height, alignment: .top)
+                    .background { WindowDragArea() }
+            }
+        }
+    }
+
     private var localGrid: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVGrid(columns: gridColumns,
-                      spacing: WardrobePanelController.spacing) {
-                ForEach(model.avatars.outfits) { outfit in
-                    LocalOutfitCard(library: model.avatars, outfit: outfit, selected: model.settings.prefs.outfitID == outfit.id) {
-                        model.settings.prefs.outfitID = outfit.id
-                        close()
-                    }
+        outfitGrid {
+            ForEach(model.avatars.outfits) { outfit in
+                LocalOutfitCard(library: model.avatars, outfit: outfit, selected: model.settings.prefs.outfitID == outfit.id) {
+                    model.settings.prefs.outfitID = outfit.id
+                    close()
                 }
             }
-            .padding(.vertical, 2)
         }
     }
 
     private var grid: some View {
-        ScrollView(showsIndicators: false) {
-            LazyVGrid(columns: gridColumns,
-                      spacing: WardrobePanelController.spacing) {
-                ForEach(shown) { look in
-                    WardrobeCard(store: looks, look: look, selected: inUse && look.id == looks.activeID,
-                                 action: { choose(look) }, showVideos: { viewing = look })
-                }
-                if looks.nextOffset > 0 {
-                    Color.clear.frame(height: 1)
-                        .id(looks.nextOffset)
-                        .onAppear { Task { await looks.loadMore() } }
-                }
+        outfitGrid {
+            ForEach(shown) { look in
+                WardrobeCard(store: looks, look: look, selected: inUse && look.id == looks.activeID,
+                             action: { choose(look) }, showVideos: { viewing = look })
             }
-            .padding(.vertical, 2)
+            if looks.nextOffset > 0 {
+                Color.clear.frame(height: 1)
+                    .id(looks.nextOffset)
+                    .onAppear { Task { await looks.loadMore() } }
+            }
         }
     }
 

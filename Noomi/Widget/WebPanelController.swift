@@ -420,6 +420,12 @@ final class WebPanelController: NSObject {
     }
 
     /// Stops the page and lets it go.
+    /// Closes the page on show and stops it, as the cross in its title bar does.
+    func quitCurrent() {
+        guard state.visible, let id = state.entry?.id else { return }
+        quit(id)
+    }
+
     func quit(_ id: UUID) {
         if mini.id == id { mini.dismiss() }
         guard let session = sessions.removeValue(forKey: id) else { return }

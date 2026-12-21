@@ -502,6 +502,12 @@ final class WidgetController: NSObject {
             closeInput()
             return true
         }
+        // Control-Q closes the page that is open, like the cross in its title bar. Not Command-Q, which quits the app.
+        if event.window === web.panel, event.keyCode == 12,
+           event.modifierFlags.intersection([.control, .command, .option, .shift]) == .control {
+            web.quitCurrent()
+            return true
+        }
         // Any window of ours: the panels, and the settings and history windows.
         guard event.window != nil, event.modifierFlags.contains(.command) else { return false }
         switch event.charactersIgnoringModifiers {

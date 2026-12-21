@@ -153,6 +153,9 @@ struct Preferences: Codable {
     var codexModel = ""
     var persona = "你是 Noomi，住在用户桌面右下角的小伙伴。性格活泼、俏皮，喜欢陪用户聊天打闹。回复要口语化、简短自然，像朋友说话，少用列表和 Markdown。"
 
+    /// The model may use the app's commands, and is told what is playing.
+    var aiActions = true
+
     var autoSpeak = true
     var ttsKind = TTSKind.system
     var systemVoice = ""

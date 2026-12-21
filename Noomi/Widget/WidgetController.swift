@@ -71,6 +71,7 @@ final class WidgetController: NSObject {
             if !avatarPanel.isVisible { avatarPanel.orderFrontRegardless() }
             web.run(id, query: query)
         }
+        model.nowPlaying = { [weak self] in await self?.web.nowPlaying() ?? [] }
         model.openHistory = { [windows] in windows.showHistory() }
         model.openSettings = { [windows] in windows.showSettings() }
         model.openWardrobe = { [weak self] in self?.wardrobe.open() }

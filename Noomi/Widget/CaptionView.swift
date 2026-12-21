@@ -79,7 +79,7 @@ private struct ReplyCaption: View {
     var body: some View {
         ZStack(alignment: below ? .topLeading : .bottomLeading) {
             Color.clear.frame(width: width, height: 0)
-            if expanded || bubble.approval != nil || bubble.isError {
+            if expanded || bubble.approval != nil || bubble.isError || !bubble.actions.isEmpty {
                 BubbleView(model: model, bubble: bubble, scale: scale) { expanded = false }
                     .frame(maxWidth: width, alignment: .leading)
                     .centred(at: centre, within: width)
@@ -319,6 +319,16 @@ private struct BubbleView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
+            if !bubble.actions.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(bubble.actions) { action in
+                        Button(action.label) { model.repeatAction(action) }
+                            .buttonStyle(.glass)
+                            .controlSize(.small)
+                            .help("再来一次")
+                    }
+                }
+            }
             if !bubble.isStreaming, let error = model.tts.lastError {
                 Text("🔇 \(error)")
                     .font(.system(size: 11 * scale))
@@ -363,7 +373,7 @@ private struct BubbleView: View {
                     model.tts.isSpeaking ? model.tts.stop() : model.tts.speak(bubble.text)
                 }
             }
-            if !bubble.isError, bubble.approval == nil {
+            if !bubble.isError, bubble.approval == nil, bubble.actions.isEmpty {
                 button("chevron.down", "收起", action: collapse)
             }
             button("xmark", "关闭") { model.dismissBubble() }

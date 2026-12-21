@@ -95,10 +95,12 @@ enum MediaParser {
             add(url, kind: kind(ofExtension: ext))
         }
         work = directive.stringByReplacingMatches(in: work, range: NSRange(work.startIndex..., in: work), withTemplate: "")
+        // Actions the model asks of the app are carried out elsewhere; they are never shown or read.
+        work = AIActions.strip(work)
 
         if hideUnfinished ?? !final {
             // The first half of a tag must not flash by on screen.
-            for pattern in [unfinishedTag, unfinishedImage] {
+            for pattern in [unfinishedTag, unfinishedImage, AIActions.unfinished] {
                 work = pattern.stringByReplacingMatches(in: work, range: NSRange(work.startIndex..., in: work),
                                                         withTemplate: "")
             }
@@ -112,7 +114,7 @@ enum MediaParser {
 
     /// Where a half-written tag begins, so speech can wait for the rest of it.
     static func unfinishedStart(in text: String) -> String.Index? {
-        for pattern in [unfinishedTag, unfinishedImage] {
+        for pattern in [unfinishedTag, unfinishedImage, AIActions.unfinished] {
             if let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                let range = Range(match.range, in: text) {
                 return range.lowerBound

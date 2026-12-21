@@ -464,6 +464,35 @@ final class WebPanelController: NSObject {
         open(pages[index])
     }
 
+    /// What the pages that have been opened are playing, asked of the pages themselves.
+    func nowPlaying() async -> [NowPlaying] {
+        var found: [NowPlaying] = []
+        for (id, session) in sessions {
+            guard let json = await Self.ask(session.webView, NowPlaying.script),
+                  let item = NowPlaying(site: entry(id)?.title ?? session.title, json: json)
+            else { continue }
+            found.append(item)
+        }
+        return found
+    }
+
+    /// A page that does not answer must not hold up the reply for long.
+    private static func ask(_ view: WKWebView, _ script: String) async -> String? {
+        await withCheckedContinuation { continuation in
+            var finished = false
+            func finish(_ value: String?) {
+                guard !finished else { return }
+                finished = true
+                continuation.resume(returning: value)
+            }
+            view.evaluateJavaScript(script) { value, _ in finish(value as? String) }
+            Task {
+                try? await Task.sleep(for: .seconds(1.5))
+                finish(nil)
+            }
+        }
+    }
+
     func pauseAll() {
         sessions.values.forEach { $0.webView.pauseAllMediaPlayback(completionHandler: nil) }
     }

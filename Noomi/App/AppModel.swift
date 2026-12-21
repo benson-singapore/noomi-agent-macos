@@ -3,8 +3,17 @@ import Foundation
 import UniformTypeIdentifiers
 import Observation
 
+/// Something the model did in the app on the user's behalf; touching it does it again.
+struct BubbleAction: Equatable, Identifiable {
+    let id = UUID()
+    var label: String
+    var commandID: String
+    var args: String
+}
+
 struct Bubble: Equatable {
     var text = ""
+    var actions: [BubbleAction] = []
     var toolLine: String?
     var isStreaming = false
     var isError = false
@@ -78,6 +87,8 @@ final class AppModel {
     @ObservationIgnored var openWebPanel: ((UUID) -> Void)?
     /// Opens a page by its command, searching for the words given.
     @ObservationIgnored var openSite: ((UUID, String) -> Void)?
+    /// What the open pages are playing; set by the widget.
+    @ObservationIgnored var nowPlaying: (() async -> [NowPlaying])?
     /// Pages left running in the background, in the order they got there; her badge stands for them.
     var backgroundPages: [UUID] = []
     /// The system refused one of the two keys for background pages.
@@ -299,6 +310,12 @@ final class AppModel {
             if let facts = pomodoro.contextForModel(), Self.asksAboutFocus(messages.last?.text ?? "") || pomodoro.isShowing {
                 persona += "\n\n" + facts
             }
+            if settings.prefs.aiActions {
+                persona += "\n\n" + AIActions.instructions(clock: pomodoro, sites: settings.webPanels)
+                if let playing = await nowPlaying?(), let context = AIActions.context(playing) {
+                    persona += "\n\n" + context
+                }
+            }
             for try await event in client.stream(messages: messages, persona: persona,
                                                  sessionID: session.remoteID) {
                 if Task.isCancelled { return }
@@ -326,9 +343,13 @@ final class AppModel {
             if answer.isEmpty { throw ServiceError(message: "模型没有返回内容") }
             if autoSpeak, let rest = splitter.flush() { speak(rest) }
             let parsed = MediaParser.parse(answer, final: true)
-            chats.append(ChatMessage(role: .assistant, text: parsed.text, media: parsed.items.isEmpty ? nil : parsed.items),
+            let actions = settings.prefs.aiActions ? perform(AIActions.extract(answer)) : []
+            // A reply that was only a marker still gets a word, so the bubble is not empty.
+            let text = parsed.text.isEmpty && !actions.isEmpty ? "好～" : parsed.text
+            chats.append(ChatMessage(role: .assistant, text: text, media: parsed.items.isEmpty ? nil : parsed.items,
+                                     note: actions.isEmpty ? nil : "你已在应用里执行：" + actions.map(\.label).joined(separator: "、")),
                          to: sessionID, after: turn.questionID)
-            complete(id, with: Bubble(text: parsed.text, media: parsed.items))
+            complete(id, with: Bubble(text: text, actions: actions, media: parsed.items))
             if !parsed.items.isEmpty {
                 mediaBadge = parsed.items
                 mediaBadgeAge = 0
@@ -491,36 +512,68 @@ final class AppModel {
         touch()
         let args = input.args
         let shown = typed.hasPrefix("/" + command.name) || input.hasArgs ? typed : "/" + command.name
-        func say(_ answer: String?) { if let answer { localExchange(question: shown, answer: answer) } }
+        if command.id == "help" {
+            let lines = SlashCommands.ordered(for: pomodoro, sites: settings.webPanels).map { "/\($0.name) · \($0.title)" }
+            localExchange(question: shown, answer: "可以用这些命令：\n" + lines.joined(separator: "\n"), speak: false)
+            return true
+        }
+        if command.id.hasPrefix(SlashCommands.sitePrefix),
+           UUID(uuidString: String(command.id.dropFirst(SlashCommands.sitePrefix.count))) == nil { return false }
+        if let answer = run(command, args: args) { localExchange(question: shown, answer: answer) }
+        return true
+    }
+
+    /// Does what a command says. Returns what the app has to say about it, for the ones that answer.
+    private func run(_ command: SlashCommand, args: String) -> String? {
         switch command.id {
         case "focus":
-            say(pomodoro.execute(.start(minutes: Self.slashMinutes(args).map { min(max($0, 1), 180) },
-                                        task: Self.slashTask(args))))
+            return pomodoro.execute(.start(minutes: Self.slashMinutes(args).map { min(max($0, 1), 180) },
+                                           task: Self.slashTask(args)))
         case "break":
-            say(pomodoro.execute(.startBreak(minutes: Self.slashMinutes(args).map { min(max($0, 1), 60) },
-                                             long: args.contains("长") ? true : args.contains("短") ? false : nil)))
-        case "pause": say(pomodoro.execute(.pause))
-        case "resume": say(pomodoro.execute(.resume))
-        case "next": say(pomodoro.isAwaiting ? pomodoro.execute(.next) : pomodoro.execute(.skip))
-        case "skip": say(pomodoro.execute(.skip))
-        case "end": say(pomodoro.execute(.stop))
-        case "progress": say(pomodoro.execute(.status))
+            return pomodoro.execute(.startBreak(minutes: Self.slashMinutes(args).map { min(max($0, 1), 60) },
+                                                long: args.contains("长") ? true : args.contains("短") ? false : nil))
+        case "pause": return pomodoro.execute(.pause)
+        case "resume": return pomodoro.execute(.resume)
+        case "next": return pomodoro.isAwaiting ? pomodoro.execute(.next) : pomodoro.execute(.skip)
+        case "skip": return pomodoro.execute(.skip)
+        case "end": return pomodoro.execute(.stop)
+        case "progress": return pomodoro.execute(.status)
         case "new": newSession()
         case "stop": stop()
         case "call": call.toggle()
         case "wardrobe": openWardrobe?()
         case "history": openHistory?()
         case "settings": openSettings?()
-        case "help":
-            let lines = SlashCommands.ordered(for: pomodoro, sites: settings.webPanels).map { "/\($0.name) · \($0.title)" }
-            localExchange(question: shown, answer: "可以用这些命令：\n" + lines.joined(separator: "\n"), speak: false)
         default:
-            guard command.id.hasPrefix(SlashCommands.sitePrefix),
-                  let id = UUID(uuidString: String(command.id.dropFirst(SlashCommands.sitePrefix.count)))
-            else { return false }
-            openSite?(id, args)
+            if command.id.hasPrefix(SlashCommands.sitePrefix),
+               let id = UUID(uuidString: String(command.id.dropFirst(SlashCommands.sitePrefix.count))) {
+                openSite?(id, args)
+            }
         }
-        return true
+        return nil
+    }
+
+    // MARK: What the model asks for
+
+    /// Carries out the commands the model wrote into its reply, as far as it is allowed to.
+    private func perform(_ actions: [AIAction]) -> [BubbleAction] {
+        let allowed = AIActions.allowed(clock: pomodoro, sites: settings.webPanels)
+        var done: [BubbleAction] = []
+        for action in actions.prefix(2) {
+            guard let command = allowed.first(where: { $0.matches(exactly: action.command) }) else { continue }
+            _ = run(command, args: action.args)
+            done.append(BubbleAction(label: "\(command.icon) /\(command.name)" + (action.args.isEmpty ? "" : " \(action.args)"),
+                                     commandID: command.id, args: action.args))
+        }
+        return done
+    }
+
+    /// The button under a reply: do the same thing once more.
+    func repeatAction(_ action: BubbleAction) {
+        touch()
+        guard let command = AIActions.allowed(clock: pomodoro, sites: settings.webPanels).first(where: { $0.id == action.commandID })
+        else { return }
+        if let answer = run(command, args: action.args) { say(answer) }
     }
 
     /// A bare number means minutes: "/focus 45"; "半小时" and "1h" work too.

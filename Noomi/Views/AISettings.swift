@@ -74,6 +74,11 @@ struct AISettings: View {
                 TextEditor(text: $settings.prefs.persona)
                     .frame(height: 90)
             }
+            Section {
+                Toggle("允许 AI 使用 Noomi 的功能", isOn: $settings.prefs.aiActions)
+            } footer: {
+                Text("打开后，AI 知道你有音乐、YouTube、番茄钟等命令：你说“我想听童话”，它会直接帮你打开播放；它也能看到你正在播放的歌名，你说“这首歌真好听”时就知道是哪一首。只会用这些命令，不会改设置或打开任意网址。")
+            }
         }
         .formStyle(.grouped)
         .task(id: [client.kind.rawValue, client.baseURL, client.apiKey]) {

@@ -15,7 +15,7 @@ struct AISettings: View {
         Form {
             Section("接口") {
                 Picker("类型", selection: $settings.prefs.llmKind) {
-                    ForEach(LLMKind.allCases) { Text($0.title).tag($0) }
+                    ForEach(LLMKind.allCases) { Text(isConfigured($0) ? "\($0.title)  ✅" : $0.title).tag($0) }
                 }
                 if let agent = settings.prefs.llmKind.localAgent {
                     localSetup(agent)
@@ -95,6 +95,17 @@ struct AISettings: View {
                 modelHint = "无法获取模型列表。请检查地址和 API Key，或直接填写模型 ID 后测试对话。"
             }
         }
+    }
+
+    /// Marks the kinds that are ready to use. Hermes and the OpenAI-compatible one share the address and
+    /// key fields, so those count only while chosen, or, for Hermes, when its own fields are filled in.
+    private func isConfigured(_ kind: LLMKind) -> Bool {
+        let settings = model.settings
+        let prefs = settings.prefs
+        func filled(_ text: String) -> Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if let agent = kind.localAgent { return agent.isInstalled }
+        let chosen = prefs.llmKind == kind && filled(prefs.llmBaseURL) && filled(settings.llmAPIKey)
+        return kind == .hermes ? chosen || filled(prefs.mediaBaseURL) || filled(prefs.llmProvider) : chosen
     }
 
     @ViewBuilder

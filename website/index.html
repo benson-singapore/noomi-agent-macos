@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Noomi · 你的 Mac 桌面 AI 助理</title>
-<meta name="description" content="看看 Noomi 如何在 Mac 上陪你聊天、朗读回复、用灵动岛计时。试听她的声音，体验快速换装和自定义网页面板。">
+<meta name="description" content="在 Mac 桌面和 Noomi 语音通话，用灵动岛计时。输入 / 就能听歌、搜索 Google、打开网页，或把 YouTube 视频缩成画中画。">
 <link rel="icon" href="media/icon.png">
 <link rel="stylesheet" href="style.css">
 <script defer src="site.js"></script>
@@ -30,8 +30,8 @@
 <div class="intro">
 <h1 aria-label="Noomi">Noom<span>ı</span></h1>
 <h2>住在 Mac 桌面的 AI 小伙伴</h2>
-<p>点一下头像，听她聊两句。开个番茄钟，<br>她会在灵动岛上守着时间，提醒你休息。</p>
-<div class="actions"><a href="#get" class="pill">获取 Mac 版 <b>↓</b></a><button id="watch"><i></i>观看宣传片 <small>51 秒</small></button></div>
+<p>写周报时，让她放首歌，开个番茄钟。<br>腾不出手打字？用 /call 和她聊聊。</p>
+<div class="actions"><a href="#get" class="pill">获取 Mac 版 <b>↓</b></a><button id="watch"><i></i>观看宣传片 <small>75 秒</small></button></div>
 </div>
 <div class="orbit">
 <button id="portrait" aria-label="播放或暂停头像动画"><video poster="media/hello.jpg" src="media/hello.mp4" muted loop playsinline></video></button>
@@ -41,16 +41,16 @@
 </div></div>
 </section>
 <section id="film" class="wrap block">
-<h2>从一句话，到一段专注。</h2>
-<p>选一个片段，看看 Noomi 在 Mac 上如何回应你。</p>
+<h2>边工作，边听歌，随时聊两句。</h2>
+<p>点击章节直接观看。从 YouTube 搜索到画中画播放，再到 Google 搜索和打开官网，均在 Noomi 内实录。通话使用预录语音演示。</p>
 <div class="cinema">
-<div id="chapters"></div>
-<div class="screen"><video id="movie" src="media/noomi.mp4" poster="media/cover.jpg" playsinline controls preload="metadata" aria-label="Noomi 51 秒有声宣传片"></video>
-<div class="under"><button id="full">▶ 从头播放</button><a href="media/noomi.mp4" download="Noomi.mp4">下载宣传片 ↓</a></div></div>
+<div id="chapters" role="group" aria-label="选择章节"></div>
+<div class="screen"><video id="movie" src="media/noomi.mp4" poster="media/cover.jpg" playsinline controls preload="metadata" aria-label="Noomi 75 秒有声宣传片"></video>
+<p id="caption"></p><div class="under"><button id="full">▶ 从头播放</button><a href="media/noomi.mp4" download="Noomi.mp4">下载宣传片 ↓</a></div></div>
 </div></section>
 <section id="play"><div class="wrap block">
 <h2>试试你的桌面搭档。</h2>
-<p>以下是交互示意。操作只在当前网页生效。</p>
+<p>以下体验只在本页模拟，不会访问麦克风、连接账号或打开外部网站。</p>
 <div id="choices"></div>
 <div class="desk">
 <div class="explain"><h3 id="name"></h3><p id="detail"></p><button class="pill" id="action"></button></div>
@@ -59,7 +59,17 @@
 </div></section>
 <section id="setup" class="wrap block">
 <h2>把 Noomi 请到桌面上。</h2>
-<details open><summary>如何开始第一次对话？</summary><p>安装后从菜单栏打开 Noomi 设置，在「AI 模型」中连接 Hermes 或 OpenAI 兼容接口，填入服务地址和 API Key，点击「测试对话」。回到桌面点头像就能聊。</p></details>
+<details open><summary>如何开始第一次对话？</summary><p>安装后从菜单栏打开 Noomi 设置，在「AI 模型」中连接 Hermes 或 OpenAI 兼容接口，填入服务地址和 API Key，点击「测试对话」。也可以按设置里的提示连接本机已登录的 Claude Code 或 Codex。回到桌面点头像就能聊。</p></details>
+<details><summary>怎样用 / 命令听歌、搜索或打开网页？</summary>
+<p>在快捷聊天卡片里点 <code>/</code> 按钮，或直接输入斜杠，按 ↑ ↓ 选择，Tab 补全，回车执行。下面的网页命令无需配置 AI。</p>
+<ul class="commands">
+<li><code>/music 牧马城市</code> 在 YouTube Music 搜歌并尝试播放。只输入 <code>/music</code> 可以随机听歌。</li>
+<li><code>/youtube The Earth 4K NASA Johnson</code> 在 YouTube 搜索视频，也可以用 <code>/yt</code>。</li>
+<li><code>/search 番茄工作法</code> 在面板里查看 Google 搜索结果。</li>
+<li><code>/open noomi.benson.in.net</code> 直接打开网址。点面板顶部的链接图标可以修改地址。</li>
+</ul></details>
+<details><summary>如何让音乐在后台播放，或把 YouTube 缩成画中画？</summary><p>歌曲播放时点面板左上角的减号，音乐会继续播放。点头像旁的徽标可找回页面，右键可以暂停或关闭。看 YouTube 时，先确认面板顶部的画中画图标亮起，再收起正在播放的视频。拖动小窗可以移动，拖动四角可以调整大小，点击画面可返回大窗。Noomi 说话时会自动调低媒体音量。</p></details>
+<details><summary>怎样用 /call 给 Noomi 打电话？</summary><p>先配置好 AI 对话，输入 <code>/call</code> 或 <code>/打电话</code>，按系统提示允许麦克风和语音识别。通话期间，Mac 会持续收音并在本机转写，停顿后将文字交给你选择的 AI 处理。灵动岛会显示听到的内容。她朗读时，你可以开口打断，或按 ⌃⌥S。点红色挂断按钮或再次输入 <code>/call</code> 结束通话。</p></details>
 <details><summary>能选择她的声音和形象吗？</summary><p>在「语音 TTS」中选择系统语音、OpenAI 兼容 TTS 或本地语音服务，调整音色和语速。在「换装」里添加本地图片、GIF 或视频，也可以接入每日形象服务。</p></details>
 <details><summary>怎样设置宣传片里的快捷键？</summary><p>在「换装」中把快速换装设为 ⌃B。在「网页面板」添加自己的朋友圈网址，再录制 ⌃N。片中的朋友圈需要单独配置。</p></details>
 <details><summary>聊天记录和密钥保存在哪里？</summary><p>聊天记录保存在本机，API Key 和网页面板地址保存在 macOS 钥匙串。对话与语音合成会使用你选择的服务。换机时可以用密码加密导出配置，并选择是否包含聊天记录。</p></details>

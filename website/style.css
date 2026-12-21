@@ -45,11 +45,10 @@ small{font-weight:500;color:var(--mute)}
 @keyframes sound{to{transform:scaleY(.36)}}
 .block{padding:100px 0}
 .cinema,.desk{display:grid;grid-template-columns:32% 62%;gap:6%;margin-top:48px}
-#chapters button{display:block;text-align:left;width:100%;padding:16px 0;border-top:1px solid #e0e4ed;font-size:20px;font-weight:600}
+#chapters button{display:block;text-align:left;width:100%;padding:8px 0;border-top:1px solid #e0e4ed;font-size:17px;font-weight:600}
 #chapters small{float:right;font-size:13px;font-variant-numeric:tabular-nums;padding-top:5px}
-#chapters span{display:none;font-size:15px;margin-top:6px;color:var(--mute);font-weight:400}
+#caption{font-size:16px;min-height:3.7em;margin-top:20px}
 #chapters [aria-pressed=true]{border-color:var(--rose);color:#d22550}
-#chapters [aria-pressed=true] span{display:block}
 .screen{min-width:0}
 #movie{display:block;width:100%;background:var(--ink);aspect-ratio:16/9;border-radius:22px;box-shadow:0 18px 38px #2229461c}
 .under{justify-content:space-between;margin-top:20px;font-size:15px}
@@ -86,6 +85,9 @@ details[open] summary:after{content:"−"}
 .orbit{width:min(440px,92%);margin:auto}
 .cinema,.desk{grid-template-columns:1fr;gap:30px}
 .screen{grid-row:1}
+#chapters{display:grid;grid-template-columns:1fr 1fr;column-gap:22px}
+#chapters button{font-size:15px}
+#chapters small{padding-top:2px}
 .block{padding:65px 0}
 nav{gap:15px}.optional{display:none}
 #stage{min-height:380px}
@@ -98,8 +100,13 @@ nav .pill{padding:7px 11px;font-size:12px}
 .actions{gap:16px;font-size:14px}
 .actions .pill{padding:13px 16px}
 #watch small{display:none}
+#chapters{column-gap:14px}
+#chapters button{font-size:14px}
+#chapters small{display:block;float:none;font-size:12px}
+#caption{font-size:15px;min-height:5.6em}
 h2{font-size:29px}
 .intro h2{font-size:23px}
+h3{font-size:clamp(25px,7.5vw,32px)}
 p{font-size:16px}
 .greeting,#listen{padding:9px 14px}
 #choices button{font-size:14px;padding:7px 11px}
@@ -114,3 +121,31 @@ footer{font-size:13px}
 .quick button{position:absolute;top:0;left:41.6%;width:16.8%;aspect-ratio:1;transform:translateY(26%);border-radius:50%;transition:scale .2s}
 .quick button:hover{scale:1.06}
 #stage .quick video{display:block;width:100%;border:3px solid white;pointer-events:none}
+
+code{font:500 .93em ui-monospace,monospace;color:#ba2247;overflow-wrap:anywhere}
+.commands{color:var(--mute);padding-left:1.3em}
+.commands li{margin-top:12px}
+#stage .player,#stage .webPreview{width:min(63%,187px);border:0;border-radius:14px}
+#stage .webPreview,#stage .searchPreview{width:82%;border:0;border-radius:14px;box-shadow:0 10px 28px #20305629}
+#stage .searchPreview{max-width:352px}
+.musicBadge{position:absolute;bottom:69px;right:70px;border-radius:50%;width:32px;background:#df2244;color:white;font-weight:bold;border:2px solid white}
+#stage .pip{position:absolute;width:min(86%,430px);aspect-ratio:6/5;overflow:hidden;border-radius:16px;box-shadow:0 12px 25px #20305635;transition:width .45s,transform .45s}
+#stage .pip video{display:block;width:100%;border:none;border-radius:0}
+/* Frame the playing video inside the recorded YouTube panel. */
+#stage .pip.small video{position:absolute;top:-28%;left:-2.25%;width:104.5%}
+.pip.small:after{content:'⤢';position:absolute;top:8px;left:10px;color:white;background:#1118;border-radius:50%;width:26px}
+#stage .pip.small{cursor:grab;touch-action:none;aspect-ratio:16/9;width:48%;transform:translate(-32%,53%)}
+.pip.small:active{cursor:grabbing}
+.hangup{padding:2px 12px;margin-left:9px;border-radius:20px;background:#d62347;color:white;font-size:14px}
+#stage .duration{font-size:16px;background:#14172b;color:white;border:2px solid #35c674;border-radius:24px;padding:3px 16px;margin-bottom:-32px;z-index:1}
+.duration:before{content:'☎︎';color:#35c674;margin-right:8px}
+@media(max-width:590px){
+.notch{font-size:13px;padding:10px 12px}
+#stage .player{width:min(154px,49%);margin-right:48px}
+#stage .pip.small{width:58%;transform:translate(-21%,90%)}
+#stage .webPreview{margin-top:-55px}
+#stage .searchPreview{max-width:246px;margin-top:-70px}
+#stage .searchPreview+.glass{font-size:14px;padding:9px 13px}
+#stage .pip:not(.small){margin-top:-78px;max-width:312px}
+}
+@media(prefers-reduced-motion:reduce){#stage .pip{transition:none}}

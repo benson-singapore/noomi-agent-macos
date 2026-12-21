@@ -21,7 +21,7 @@ A native macOS AI companion for screenshot chat, spoken replies and Pomodoro ses
   <img src="docs/images/noomi-preview.gif" width="672" alt="Noomi 实机演示，展示截图对话、语音回复、灵动岛计时和快速换装">
 </a>
 <br>
-<sub><a href="https://noomi.benson.in.net/#film">观看 51 秒有声演示</a> · <a href="./docs/videos/Noomi-宣传片.mp4?raw=true">下载原片</a></sub>
+<sub><a href="https://noomi.benson.in.net/#film">观看 75 秒有声演示</a> · <a href="./docs/videos/Noomi-宣传片.mp4?raw=true">下载原片</a></sub>
 
 </div>
 
@@ -76,6 +76,9 @@ A native macOS AI companion for screenshot chat, spoken replies and Pomodoro ses
 | 开始专注或休息 | `/focus 25 写周报`、`/break 5` |
 | 控制计时 | `/pause` 暂停、`/resume` 继续、`/next` 进入下一阶段、`/end` 结束 |
 | 查看专注进度 | `/progress` |
+| 后台听歌、搜索视频 | `/music 牧马城市`、`/youtube The Earth 4K NASA Johnson`，打开画中画后收起正在播放的视频即可小窗观看 |
+| Google 搜索、打开网页 | `/search 番茄工作法`、`/open noomi.benson.in.net` |
+| 和 Noomi 语音通话 | `/call` 开始或挂断，通话中开口或按 `⌃⌥S` 可打断回复 |
 | 管理对话 | `/new` 新会话、`/history` 查记录、`/stop` 停止回复和朗读 |
 | 打开换装、设置或命令列表 | `/wardrobe`、`/settings`、`/help` |
 

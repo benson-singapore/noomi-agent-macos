@@ -21,7 +21,7 @@ A native macOS AI companion for screenshot chat, spoken replies and Pomodoro ses
   <img src="docs/images/noomi-preview.gif" width="672" alt="Noomi 实机演示，展示截图对话、语音回复、灵动岛计时和快速换装">
 </a>
 <br>
-<sub><a href="https://noomi.benson.in.net/#film">观看 51 秒有声演示</a> · <a href="./Noomi-宣传片.mp4?raw=true">下载原片</a></sub>
+<sub><a href="https://noomi.benson.in.net/#film">观看 51 秒有声演示</a> · <a href="./docs/videos/Noomi-宣传片.mp4?raw=true">下载原片</a></sub>
 
 </div>
 

@@ -727,10 +727,14 @@ final class WebPanelController: NSObject {
     /// Between a phone's 9:16 and a video's 16:9.
     private func toggleShape() {
         guard let entry = currentEntry else { return }
-        // A page that starts out wide goes back to its own size.
-        let wide = BuiltinSites.entries.first { $0.id == entry.id && $0.width > $0.height }
-            .map { CGSize(width: $0.width, height: $0.height) } ?? WebPanelEntry.landscape
-        save(entry.width > entry.height ? WebPanelEntry.portrait : wide, for: entry.id)
+        // The height stays as it is, as shown on screen; only the width follows the new shape.
+        let height = panel.isVisible ? panel.frame.height - 2 * Self.padding : entry.height
+        let shape = entry.width > entry.height
+            ? WebPanelEntry.portrait
+            // A page that starts out wide takes its own proportions.
+            : BuiltinSites.entries.first { $0.id == entry.id && $0.width > $0.height }
+                .map { CGSize(width: $0.width, height: $0.height) } ?? WebPanelEntry.landscape
+        save(CGSize(width: height * shape.width / shape.height, height: height), for: entry.id)
         // A new shape goes back beside the character, its near edge and bottom lined up with them.
         snapBack()
     }

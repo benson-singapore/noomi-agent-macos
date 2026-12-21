@@ -168,10 +168,14 @@ struct LookCard: View {
 struct LookVideos: View {
     let store: LookStore
     let look: Look
+    /// Has the model sort the clips into situations again; false when it could not.
+    let retag: () async -> Bool
     let use: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var clips: [LookClip] = []
     @State private var loading = true
+    @State private var sorting = false
+    @State private var sortFailed = false
     @State private var dragging = false
     @State private var zoom = LookVideo.defaultZoom
     @State private var focusY = LookVideo.defaultFocusY
@@ -181,8 +185,25 @@ struct LookVideos: View {
             HStack {
                 Text("\(look.title)的形象视频").font(.headline)
                 Spacer()
+                Button {
+                    sorting = true
+                    sortFailed = false
+                    Task {
+                        sortFailed = !(await retag())
+                        clips = store.clips(look)
+                        sorting = false
+                    }
+                } label: {
+                    if sorting { ProgressView().controlSize(.small) } else { Text("重新分配") }
+                }
+                .disabled(clips.count < 2 || sorting)
+                .help("让 AI 重新判断每段视频适合什么场景，每段最多两个")
             }
             framingControls
+            if sortFailed {
+                Text("AI 没有给出可用的分配，请稍后再试，或在每段视频下面手动选择。")
+                    .font(.footnote).foregroundStyle(.red)
+            }
             Text(look.summary)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -199,8 +220,7 @@ struct LookVideos: View {
                             .clipShape(.rect(cornerRadius: 14))
                             .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary) }
                         Text(clip.video.label).font(.caption).lineLimit(1)
-                        Text(clip.video.slots.map(\.title).joined(separator: " · "))
-                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        sceneMenu(clip)
                     }
                 }
             }
@@ -278,6 +298,30 @@ struct LookVideos: View {
     private func commitFraming() {
         store.setFraming(look.id, zoom: zoom, focusY: focusY)
         clips = store.clips(look)
+    }
+}
+
+extension LookVideos {
+    /// What a clip is for, changed by hand. A clip that has none is never played.
+    fileprivate func sceneMenu(_ clip: LookClip) -> some View {
+        Menu {
+            ForEach(LookSlot.allCases, id: \.self) { slot in
+                Toggle(slot.title, isOn: Binding(
+                    get: { clip.video.slots.contains(slot) },
+                    set: { on in
+                        var slots = clip.video.slots.filter { $0 != slot }
+                        if on { slots.append(slot) }
+                        store.setSlots(look.id, clip: clip.id, slots)
+                        clips = store.clips(look)
+                    }))
+            }
+        } label: {
+            Text(clip.video.slots.isEmpty ? "未选场景（不会播放）" : clip.video.slots.map(\.title).joined(separator: " · "))
+                .font(.caption2).lineLimit(1)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .frame(maxWidth: 150)
     }
 }
 

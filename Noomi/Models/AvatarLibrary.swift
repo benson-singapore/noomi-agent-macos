@@ -98,6 +98,8 @@ final class AvatarLibrary {
     private struct Tweak: Codable {
         var zoom: Double?
         var focusY: Double?
+        /// Clip id to its situations, for the clips that were changed.
+        var scenes: [String: [String]]?
     }
 
     /// What the pickers and drops accept.
@@ -116,6 +118,11 @@ final class AvatarLibrary {
                 guard let tweak = tweaks[outfits[index].id] else { continue }
                 outfits[index].zoom = tweak.zoom
                 outfits[index].focusY = tweak.focusY
+                for (clip, scenes) in tweak.scenes ?? [:] {
+                    if let position = outfits[index].actions.firstIndex(where: { $0.id == clip }) {
+                        outfits[index].clips?[position].scenes = scenes
+                    }
+                }
             }
         }
     }
@@ -365,8 +372,11 @@ final class AvatarLibrary {
         }
         var tweaks: [String: Tweak] = [:]
         for outfit in outfits where outfit.isBuiltIn {
-            guard outfit.isAdjusted else { continue }
-            tweaks[outfit.id] = Tweak(zoom: outfit.zoom, focusY: outfit.focusY)
+            let original = Outfit.builtIns.first { $0.id == outfit.id }?.actions ?? []
+            let changed = outfit.actions.filter { clip in original.first { $0.id == clip.id }?.scenes != clip.scenes }
+            guard outfit.isAdjusted || !changed.isEmpty else { continue }
+            tweaks[outfit.id] = Tweak(zoom: outfit.zoom, focusY: outfit.focusY,
+                                      scenes: changed.isEmpty ? nil : Dictionary(uniqueKeysWithValues: changed.map { ($0.id, $0.scenes) }))
         }
         if let data = try? JSONEncoder().encode(tweaks) { try? data.write(to: tweaksURL, options: .atomic) }
     }

@@ -772,9 +772,38 @@ final class AppModel {
         guard !tagging, let look = looks.active, let clips = look.clips, clips.count > 1,
               force || (look.tagged != true && Date().timeIntervalSince(lastTagTry) > 600)
         else { return }
-        tagging = true
         lastTagTry = Date()
-        let list = clips.enumerated().map { "\($0.offset): \($0.element.name)" }.joined(separator: "\n")
+        Task { _ = await retag(look) }
+    }
+
+    /// Has the model sort a look's clips again. False when it did not answer in a usable way.
+    func retag(_ look: Look) async -> Bool {
+        guard let clips = looks.looks.first(where: { $0.id == look.id })?.clips ?? look.clips, clips.count > 1,
+              let result = await sceneAssignments(names: clips.map(\.name))
+        else { return false }
+        var scenes: [Int: [LookSlot]] = [:]
+        for (index, clip) in clips.enumerated() { scenes[clip.id] = result[index] ?? [.idle] }
+        looks.setScenes(look.id, scenes)
+        return true
+    }
+
+    /// The same for the clips of a local outfit.
+    func retag(outfit id: String) async -> Bool {
+        let clips = avatars.outfit(id).actions
+        guard clips.count > 1, let result = await sceneAssignments(names: clips.map(\.name)) else { return false }
+        for (index, clip) in clips.enumerated() {
+            avatars.setScenes(LookSlot.limited(result[index] ?? [.idle]), of: clip.id, in: id)
+        }
+        return true
+    }
+
+    /// Asks the model which situations each of the named clips suits, by position in the list.
+    /// Nil when it is busy with the same, or did not answer in a usable way.
+    private func sceneAssignments(names: [String]) async -> [Int: [LookSlot]]? {
+        guard !tagging else { return nil }
+        tagging = true
+        defer { tagging = false }
+        let list = names.enumerated().map { "\($0.offset): \($0.element)" }.joined(separator: "\n")
         let scenes = LookSlot.allCases.map { "\($0.rawValue): \($0.hint)" }.joined(separator: "\n")
         let prompt = """
         你在帮一个桌面小伙伴给动作视频分配使用场景。下面是视频文件名（编号: 文件名）：
@@ -783,26 +812,24 @@ final class AppModel {
         可用场景：
         \(scenes)
 
-        一个视频可以用于多个场景，也可以一个都不用；idle 至少要有一个视频。
-        只输出一个 JSON 对象，键是场景名，值是视频编号数组，例如 {"idle":[0,2],"flirt":[1]}。不要解释，不要代码块。
+        规则：
+        1. 每个视频只给最合适的 1 个场景，最多 2 个；不要给一个视频分配很多场景，否则它会一直出现。
+        2. idle 是最常用的场景，请分给多个视频（至少 2 个，视频多就多分几个），让待机时有变化。
+        3. 其他场景只分给真正贴切的视频，没有贴切的就不分。
+        只输出一个 JSON 对象，键是场景名，值是视频编号数组，例如 {"idle":[0,2,3],"flirt":[1]}。不要解释，不要代码块。
         """
-        let lookID = look.id
-        Task {
-            defer { tagging = false }
-            guard let reply = await oneShot(prompt, timeout: 90, plain: true),
-                  let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end,
-                  let json = try? JSONSerialization.jsonObject(with: Data(reply[start...end].utf8)) as? [String: Any]
-            else { return }
-            var result: [Int: [LookSlot]] = [:]
-            for (name, value) in json {
-                guard let slot = LookSlot(rawValue: name), let numbers = value as? [Int] else { continue }
-                for number in numbers where clips.indices.contains(number) {
-                    result[clips[number].id, default: []].append(slot)
-                }
+        guard let reply = await oneShot(prompt, timeout: 90, plain: true),
+              let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end,
+              let json = try? JSONSerialization.jsonObject(with: Data(reply[start...end].utf8)) as? [String: Any]
+        else { return nil }
+        var result: [Int: [LookSlot]] = [:]
+        for (name, value) in json {
+            guard let slot = LookSlot(rawValue: name), let numbers = value as? [Int] else { continue }
+            for number in numbers where names.indices.contains(number) {
+                result[number, default: []].append(slot)
             }
-            guard !result.isEmpty else { return }
-            looks.setScenes(lookID, result)
         }
+        return result.isEmpty ? nil : result
     }
 
     func previewIsland() {

@@ -129,6 +129,8 @@ struct OutfitEditor: View {
     @State private var busy = false
     @State private var confirmDelete = false
     @State private var targeted = false
+    @State private var sorting = false
+    @State private var sortFailed = false
 
     private var library: AvatarLibrary { model.avatars }
 
@@ -136,8 +138,13 @@ struct OutfitEditor: View {
         let outfit = library.outfit(id)
         VStack(alignment: .leading, spacing: 14) {
             if outfit.isBuiltIn {
-                Text("\(outfit.name)的形象视频").font(.headline)
+                HStack {
+                    Text("\(outfit.name)的形象视频").font(.headline)
+                    Spacer()
+                    retagButton(outfit)
+                }
                 framingControls(outfit)
+                sortHint
                 ScrollView { actionTiles(outfit) }
                     .frame(height: 380)
             } else {
@@ -230,6 +237,7 @@ struct OutfitEditor: View {
                 Text("动作与表情").font(.callout.weight(.medium))
                 Text("\(outfit.actions.count) 段").font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                retagButton(outfit)
                 Button("添加素材…", systemImage: "plus") {
                     let urls = AvatarLibrary.pickMedia(multiple: true, message: "选择动作或表情素材，可以多选（视频、GIF、图片）")
                     add(urls)
@@ -238,6 +246,7 @@ struct OutfitEditor: View {
             Text("她会按场景轮流播放：待机/说话、思考、工作、开心、伸懒腰、撒娇、展示。导入时按文件名猜了场景，可以在每段下面修改；一个场景有几段就轮着播。")
                 .font(.caption).foregroundStyle(.secondary)
             framingControls(outfit)
+            sortHint
             ScrollView {
                 if outfit.actions.isEmpty {
                     VStack(spacing: 6) {
@@ -289,12 +298,7 @@ struct OutfitEditor: View {
                     }
                 }
             Text(clip.name).font(.caption).lineLimit(1).frame(width: 150)
-            if outfit.isBuiltIn {
-                Text(clip.slots.map(\.title).joined(separator: " · "))
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            } else {
-                sceneMenu(clip)
-            }
+            sceneMenu(clip)
         }
     }
 
@@ -323,6 +327,28 @@ struct OutfitEditor: View {
             if (outfit.zoom ?? Outfit.defaultZoom) <= 1.001 {
                 Text("放大之后才能上下移动。").font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func retagButton(_ outfit: Outfit) -> some View {
+        Button {
+            sorting = true
+            sortFailed = false
+            Task {
+                sortFailed = !(await model.retag(outfit: id))
+                sorting = false
+            }
+        } label: {
+            if sorting { ProgressView().controlSize(.small) } else { Text("重新分配") }
+        }
+        .disabled(outfit.actions.count < 2 || sorting)
+        .help("让 AI 重新判断每段视频适合什么场景，每段最多两个")
+    }
+
+    @ViewBuilder private var sortHint: some View {
+        if sortFailed {
+            Text("AI 没有给出可用的分配，请稍后再试，或在每段视频下面手动选择。")
+                .font(.caption).foregroundStyle(.red)
         }
     }
 

@@ -39,7 +39,7 @@ struct WardrobeSettings: View {
         }
         .onAppear { Task { if looks.isConfigured { await looks.refresh() } } }
         .sheet(item: $viewing) { look in
-            LookVideos(store: looks, look: look) { choose(look) }
+            LookVideos(store: looks, look: look, retag: { await model.retag(look) }) { choose(look) }
         }
     }
 

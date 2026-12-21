@@ -18,7 +18,16 @@ enum LookSlot: String, CaseIterable, Codable {
             (.show, ["spin", "twirl", "turn", "pose", "hips", "beckon", "wave", "hair", "flip", "dance", "walk", "show"]),
         ]
         let found = table.filter { $0.1.contains { name.contains($0) } }.map(\.0)
-        return found.isEmpty ? [.idle] : found
+        return found.isEmpty ? [.idle] : limited(found)
+    }
+
+    /// A clip that fits every situation is on screen all the time, so it gets two at most.
+    /// Of more, the specific ones win over plain waiting about.
+    static func limited(_ slots: [LookSlot]) -> [LookSlot] {
+        var unique: [LookSlot] = []
+        for slot in slots where !unique.contains(slot) { unique.append(slot) }
+        guard unique.count > 2 else { return unique }
+        return Array((unique.filter { $0 != .idle } + unique.filter { $0 == .idle }).prefix(2))
     }
 
     init(mood: Mood) {
@@ -309,9 +318,22 @@ final class LookStore {
         guard let index = looks.firstIndex(where: { $0.id == lookID }) else { return }
         looks[index].clips = looks[index].clips?.map { clip in
             var clip = clip
-            if let slots = scenes[clip.id], !slots.isEmpty { clip.scenes = slots.map(\.rawValue) }
+            if let slots = scenes[clip.id], !slots.isEmpty { clip.scenes = LookSlot.limited(slots).map(\.rawValue) }
             return clip
         }
+        looks[index].tagged = true
+        save()
+    }
+
+    /// The situations the user picked for one clip. None at all means it is never played.
+    func setSlots(_ lookID: Int, clip clipID: Int, _ slots: [LookSlot]) {
+        guard let index = looks.firstIndex(where: { $0.id == lookID }) else { return }
+        looks[index].clips = looks[index].clips?.map { clip in
+            var clip = clip
+            if clip.id == clipID { clip.scenes = slots.map(\.rawValue) }
+            return clip
+        }
+        // What was set by hand is not to be overwritten by the model on its own.
         looks[index].tagged = true
         save()
     }

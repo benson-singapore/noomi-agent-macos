@@ -260,7 +260,7 @@ private struct WardrobeRoot: View {
         .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
         .clipShape(.rect(cornerRadius: radius))
         .sheet(item: $viewing) { look in
-            LookVideos(store: looks, look: look) { choose(look) }
+            LookVideos(store: looks, look: look, retag: { await model.retag(look) }) { choose(look) }
         }
         .overlay(alignment: .leading) { ResizeHandle(edge: .left, onResize: resize).frame(width: 8) }
         .overlay(alignment: .trailing) { ResizeHandle(edge: .right, onResize: resize).frame(width: 8) }

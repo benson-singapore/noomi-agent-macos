@@ -175,7 +175,23 @@ struct LookVideos: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("\(look.title)的形象视频").font(.headline)
+            HStack {
+                Text("\(look.title)的形象视频").font(.headline)
+                Spacer()
+                // Short clips cut off at the waist; the whole set can be shown whole.
+                Picker("显示范围", selection: Binding(
+                    get: { clips.allSatisfy { $0.video.crop == .whole } && !clips.isEmpty ? ClipCrop.whole : .upper },
+                    set: {
+                        store.setCrop(look.id, $0)
+                        clips = store.clips(look)
+                    })) {
+                    ForEach(ClipCrop.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .disabled(clips.isEmpty)
+            }
             Text(look.summary)
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -185,7 +201,8 @@ struct LookVideos: View {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(160), spacing: 14), count: 3), spacing: 14) {
                 ForEach(clips) { clip in
                     VStack(spacing: 6) {
-                        AvatarView(url: clip.url, headers: store.headers(for: clip.url), isVideo: true)
+                        AvatarView(url: clip.url, framing: clip.video.framing(for: clip.video.slots.first ?? .idle),
+                                   headers: store.headers(for: clip.url), isVideo: true)
                             .frame(width: 160, height: 160)
                             .background(.white)
                             .clipShape(.rect(cornerRadius: 14))

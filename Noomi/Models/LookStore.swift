@@ -82,6 +82,13 @@ extension LookSlot {
     }
 }
 
+/// How much of a clip the avatar shows.
+enum ClipCrop: String, Codable, CaseIterable {
+    case upper, whole
+
+    var title: String { self == .upper ? "上半部" : "全部" }
+}
+
 /// One video of a look.
 struct LookVideo: Codable, Identifiable, Equatable {
     /// Message id of the video in the album.
@@ -93,6 +100,13 @@ struct LookVideo: Codable, Identifiable, Equatable {
     var scenes: [String]
 
     var slots: [LookSlot] { scenes.compactMap(LookSlot.init(rawValue:)) }
+
+    /// How much of the picture to show; unset is the upper body, as the situation's framing has it.
+    var crop: ClipCrop?
+
+    func framing(for slot: LookSlot) -> AvatarView.Framing {
+        crop == .whole ? .init(whole: true) : slot.framing
+    }
 
     var label: String {
         if name.hasPrefix("avatar") { return slots.first?.title ?? name }
@@ -246,18 +260,18 @@ final class LookStore {
     }
 
     /// A clip for a situation: one made for it, else for the nearest one, else any.
-    func clip(for slot: LookSlot) -> (url: URL, scene: LookSlot)? {
+    func clip(for slot: LookSlot) -> (url: URL, framing: AvatarView.Framing)? {
         let all = ready
         guard !all.isEmpty else { return nil }
         for candidate in [slot] + slot.fallbacks {
             let fits = all.filter { $0.video.slots.contains(candidate) }
             if !fits.isEmpty {
                 let pick = fits[(rotation[candidate] ?? 0) % fits.count]
-                return (pick.url, candidate)
+                return (pick.url, pick.video.framing(for: candidate))
             }
         }
         let pick = all[(rotation[.idle] ?? 0) % all.count]
-        return (pick.url, pick.video.slots.first ?? .idle)
+        return (pick.url, pick.video.framing(for: pick.video.slots.first ?? .idle))
     }
 
     /// A situation is over: next time it comes up, show another clip.
@@ -266,10 +280,10 @@ final class LookStore {
     }
 
     /// Any clip at all, whatever is going on.
-    func randomClip() -> (url: URL, scene: LookSlot)? {
+    func randomClip() -> (url: URL, framing: AvatarView.Framing)? {
         let all = ready
         guard let pick = all.first(where: { $0.video.id == randomID }) ?? all.first else { return nil }
-        return (pick.url, pick.video.slots.first ?? .idle)
+        return (pick.url, pick.video.framing(for: pick.video.slots.first ?? .idle))
     }
 
     func rotateRandom() {
@@ -286,6 +300,17 @@ final class LookStore {
             return clip
         }
         looks[index].tagged = true
+        save()
+    }
+
+    /// Chooses how much of every clip of a look is shown.
+    func setCrop(_ lookID: Int, _ crop: ClipCrop) {
+        guard let index = looks.firstIndex(where: { $0.id == lookID }) else { return }
+        looks[index].clips = looks[index].clips?.map { clip in
+            var clip = clip
+            clip.crop = crop == .upper ? nil : crop
+            return clip
+        }
         save()
     }
 
@@ -568,7 +593,10 @@ final class LookStore {
             let old = Dictionary(uniqueKeysWithValues: (existing?.clips ?? []).map { ($0.id, $0) })
             let hasNewClips = videos.contains { old[$0.id] == nil }
             for index in videos.indices {
-                if let previous = old[videos[index].id] { videos[index].scenes = previous.scenes }
+                if let previous = old[videos[index].id] {
+                    videos[index].scenes = previous.scenes
+                    videos[index].crop = previous.crop
+                }
             }
             result.append(Look(id: caption.id, date: Date(timeIntervalSince1970: caption.date),
                                text: caption.text ?? "",

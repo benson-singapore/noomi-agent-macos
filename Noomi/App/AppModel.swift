@@ -202,7 +202,7 @@ final class AppModel {
         let slot = LookSlot(mood: mood)
         if settings.prefs.outfitID == Outfit.dailyID {
             let pick = settings.prefs.clipMode == .random ? looks.randomClip() : looks.clip(for: slot)
-            if let pick { return (pick.url, pick.scene.framing, looks.headers(for: pick.url), true) }
+            if let pick { return (pick.url, pick.framing, looks.headers(for: pick.url), true) }
         }
         return (avatars.media(for: avatars.outfit(settings.prefs.outfitID), slot: slot, speaking: mood == .speaking),
                 .init(), [:], nil)

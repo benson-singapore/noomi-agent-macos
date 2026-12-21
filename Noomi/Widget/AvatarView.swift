@@ -16,6 +16,8 @@ struct AvatarView: NSViewRepresentable {
     struct Framing: Equatable {
         var zoom: CGFloat = 1
         var focus = CGPoint(x: 0.5, y: 0.5)
+        /// Shows the whole picture, with margins where it does not fit, instead of filling the frame.
+        var whole = false
     }
 
     func makeNSView(context: Context) -> AvatarMediaView { AvatarMediaView() }
@@ -61,7 +63,14 @@ final class AvatarMediaView: NSView {
 
     func show(_ newURL: URL?, framing newFraming: AvatarView.Framing, headers: [String: String] = [:],
               isVideo: Bool? = nil) {
-        guard newURL != url else { return }
+        guard newURL != url else {
+            // Same clip, framed differently: no need to load it again.
+            if newFraming != framing {
+                framing = newFraming
+                needsLayout = true
+            }
+            return
+        }
         url = newURL
         framing = newFraming
         self.headers = headers
@@ -195,7 +204,14 @@ final class AvatarMediaView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.sublayers?.forEach { $0.frame = framedBounds }
+        layer?.sublayers?.forEach {
+            $0.frame = framedBounds
+            if let player = $0 as? AVPlayerLayer {
+                player.videoGravity = framing.whole ? .resizeAspect : .resizeAspectFill
+            } else {
+                $0.contentsGravity = framing.whole ? .resizeAspect : .resizeAspectFill
+            }
+        }
         CATransaction.commit()
     }
 }

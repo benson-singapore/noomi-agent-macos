@@ -69,6 +69,22 @@ struct WidgetView: View {
 
     private func avatar(size: CGFloat) -> some View {
         let side = size * scale
+        // The countdown or the call takes the top of her head; the corner badges then hug the rim of the
+        // avatar at the upper left and right, level with the ends of it. Page and media badges take the left rim, the mood emoji the right one.
+        let topBusy = model.pomodoro.isShowing || model.call.isActive
+        let badge: CGFloat = 26
+        let radius = size / 2
+        let centerY: CGFloat = 27   // Just below the countdown, which reaches 13 down from the top.
+        let rimInset = radius - (radius * radius - (centerY - radius) * (centerY - radius)).squareRoot()
+        let leftX = rimInset - 3 - badge / 2
+        let pageX: CGFloat = topBusy ? leftX : -9
+        let pageY: CGFloat = topBusy ? centerY - badge / 2 : -16
+        let mediaY: CGFloat = topBusy ? centerY - badge / 2 + (model.backgroundPages.isEmpty ? 0 : 26)
+            : (model.backgroundPages.isEmpty ? -16 : 12)
+        // Further down the rim the circle bends in, so the second badge follows it.
+        let mediaDrop = min(centerY + (model.backgroundPages.isEmpty ? 0 : 26) - radius, radius * 0.95)
+        let mediaInset = radius - (radius * radius - mediaDrop * mediaDrop).squareRoot()
+        let mediaX: CGFloat = topBusy ? mediaInset - 3 - badge / 2 : -9
         let media = model.avatarMedia
         return AvatarView(url: media.url, framing: media.framing, headers: media.headers, isVideo: media.isVideo)
             .frame(width: side, height: side)
@@ -87,13 +103,13 @@ struct WidgetView: View {
             .overlay(alignment: .topLeading) {
                 MediaBadge(items: model.mediaBadge, size: 26 * scale) { hover.mediaFrame = $0 }
                     // Below the badge of the background pages when both are there.
-                    .offset(x: -9 * scale, y: (model.backgroundPages.isEmpty ? -16 : 12) * scale)
+                    .offset(x: mediaX * scale, y: mediaY * scale)
             }
             .overlay(alignment: .topLeading) {
                 if !model.backgroundPages.isEmpty {
                     PageBadge(music: model.backgroundPages.contains(BuiltinSites.musicID),
                               count: model.backgroundPages.count, size: 26 * scale) { hover.pageFrame = $0 }
-                        .offset(x: -9 * scale, y: -16 * scale)
+                        .offset(x: pageX * scale, y: pageY * scale)
                         .onDisappear { hover.pageFrame = .zero }
                 }
             }
@@ -112,9 +128,12 @@ struct WidgetView: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if prefs.showMoodBadge, !model.pomodoro.isShowing, !model.call.isActive {
+                if prefs.showMoodBadge {
+                    // Over a busy top the emoji moves to the right rim, level with the page badge.
+                    let moodSize = 24 * 1.3
                     MoodBadge(emoji: model.mood.emoji, size: 24 * scale)
-                        .offset(x: 9 * scale, y: -18 * scale)
+                        .offset(x: (topBusy ? 3 - rimInset + moodSize / 2 : 9) * scale,
+                                y: (topBusy ? centerY - moodSize / 2 : -18) * scale)
                 }
             }
             // Keeps the badge above its siblings.

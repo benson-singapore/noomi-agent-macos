@@ -228,6 +228,19 @@ struct Look: Codable, Identifiable, Equatable {
         return date.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN")))
     }
 
+    /// The clothes as the caption puts them, until the model has given the look a name.
+    var outfitName: String? {
+        let line = summary.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        for part in line.split(whereSeparator: { "，,。；;·+（()）".contains($0) }) {
+            var text = String(part)
+            if let lead = text.firstMatch(of: /^.*(：|:|穿的是|我穿|Noomi )/) { text.removeSubrange(lead.range) }
+            text = text.trimmingCharacters(in: .whitespaces)
+            if text.count <= 16, !text.contains("视频"),
+               text.firstMatch(of: /衣|裙|衫|装|裤|比基尼|背心|毛衣|外套/) != nil { return text }
+        }
+        return nil
+    }
+
     var summary: String {
         text.replacing(/#\S+/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -268,6 +281,12 @@ final class LookStore {
     private(set) var favorites: Set<Int> = []
     /// How many looks keep their videos on disk.
     static let keptLooks = 7
+    /// The user's own categories for looks, apart from the favourites.
+    private(set) var groups = ["居家服", "泳装", "办公室", "外套"]
+    /// The group each look was put in; a look has at most one.
+    private(set) var grouping: [Int: String] = [:]
+    /// Short names the model made up from the captions.
+    private(set) var names: [Int: String] = [:]
 
     private struct Saved: Codable {
         var looks: [Look]
@@ -278,6 +297,9 @@ final class LookStore {
         /// When each look's videos were last put on, so the longest-unused can be dropped.
         var used: [Int: Date]?
         var favorites: [Int]?
+        var groups: [String]?
+        var grouping: [Int: String]?
+        var names: [Int: String]?
     }
 
     init(settings: AppSettings) {
@@ -291,6 +313,9 @@ final class LookStore {
             nextOffset = saved.nextOffset
             used = saved.used ?? [:]
             favorites = Set(saved.favorites ?? [])
+            groups = saved.groups ?? groups
+            grouping = saved.grouping ?? [:]
+            names = saved.names ?? [:]
             if looks.count != saved.looks.count {
                 // An older format: start over from the newest page.
                 nextOffset = 0
@@ -312,9 +337,52 @@ final class LookStore {
         save()
     }
 
-    /// The looks to list: all of them, or only the hearted ones.
-    func listed(favoritesOnly: Bool) -> [Look] {
-        favoritesOnly ? looks.filter { favorites.contains($0.id) } : looks
+    /// The looks to list: all of them, or only the hearted ones, or only one group.
+    func listed(favoritesOnly: Bool, group: String?) -> [Look] {
+        looks.filter {
+            (!favoritesOnly || favorites.contains($0.id)) && (group == nil || grouping[$0.id] == group)
+        }
+    }
+
+    func name(_ look: Look) -> String { names[look.id] ?? look.outfitName ?? look.title }
+
+    func setNames(_ new: [Int: String]) {
+        names.merge(new) { _, name in name }
+        save()
+    }
+
+    func setGroup(_ group: String?, of look: Look) {
+        grouping[look.id] = group
+        save()
+    }
+
+    /// False when the name is empty or taken.
+    @discardableResult
+    func addGroup(_ name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !groups.contains(name) else { return false }
+        groups.append(name)
+        save()
+        return true
+    }
+
+    @discardableResult
+    func renameGroup(_ old: String, to new: String) -> Bool {
+        let new = new.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.isEmpty, !groups.contains(new), let index = groups.firstIndex(of: old) else { return false }
+        groups[index] = new
+        grouping = grouping.mapValues { $0 == old ? new : $0 }
+        if settings.prefs.wardrobeGroup == old { settings.prefs.wardrobeGroup = new }
+        save()
+        return true
+    }
+
+    /// The looks in it stay, without a group.
+    func removeGroup(_ name: String) {
+        groups.removeAll { $0 == name }
+        grouping = grouping.filter { $0.value != name }
+        if settings.prefs.wardrobeGroup == name { settings.prefs.wardrobeGroup = nil }
+        save()
     }
 
     var favoriteCount: Int { looks.filter { favorites.contains($0.id) }.count }
@@ -480,6 +548,8 @@ final class LookStore {
             for id in removed {
                 pictures[id] = nil
                 used[id] = nil
+                grouping[id] = nil
+                names[id] = nil
             }
             if let activeID, removed.contains(activeID) {
                 self.activeID = nil
@@ -724,7 +794,7 @@ final class LookStore {
     private func save() {
         let saved = Saved(looks: looks, activeID: activeID, pickedAt: pickedAt,
                           lastRefresh: lastRefresh, nextOffset: nextOffset, used: used,
-                          favorites: favorites.sorted())
+                          favorites: favorites.sorted(), groups: groups, grouping: grouping, names: names)
         if let data = try? JSONEncoder().encode(saved) {
             try? data.write(to: indexURL, options: .atomic)
         }

@@ -112,6 +112,8 @@ final class AppModel {
     private var randomSeconds = 0
     private var tagging = false
     private var lastTagTry = Date.distantPast
+    private var naming = false
+    private var lastNamingFailure = Date.distantPast
     private var act: LookSlot?
     private var lastAct: LookSlot?
     private var actSecondsLeft = 0
@@ -778,6 +780,42 @@ final class AppModel {
         else { return }
         lastTagTry = Date()
         Task { _ = await retag(look) }
+    }
+
+    /// Has the model give a short name to every look that has none yet, going by its caption.
+    func nameLooks() async {
+        guard !naming, Date().timeIntervalSince(lastNamingFailure) > 600 else { return }
+        naming = true
+        defer { naming = false }
+        while true {
+            let batch = Array(looks.looks.filter { looks.names[$0.id] == nil }.prefix(30))
+            guard !batch.isEmpty else { return }
+            let list = batch.enumerated().map {
+                "\($0.offset): \($0.element.summary.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(80))"
+            }.joined(separator: "\n")
+            let prompt = """
+            下面是一些穿搭的描述（编号: 描述）：
+            \(list)
+
+            给每一套起一个简短的中文服装名称，4 到 8 个字，只说衣服本身（颜色或花纹加款式），例如“热带印花泳衣”“黑色高领针织衫”。不要带日期，不要形容身材。
+            只输出一个 JSON 对象，键是编号，值是名称，例如 {"0":"红色碎花吊带裙"}。不要解释，不要代码块。
+            """
+            var result: [Int: String] = [:]
+            if let reply = await oneShot(prompt, timeout: 90, plain: true),
+               let start = reply.firstIndex(of: "{"), let end = reply.lastIndex(of: "}"), start < end,
+               let json = try? JSONSerialization.jsonObject(with: Data(reply[start...end].utf8)) as? [String: String] {
+                for (key, value) in json {
+                    let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard let number = Int(key), batch.indices.contains(number), !name.isEmpty else { continue }
+                    result[batch[number].id] = String(name.prefix(12))
+                }
+            }
+            guard !result.isEmpty else {
+                lastNamingFailure = Date()
+                return
+            }
+            looks.setNames(result)
+        }
     }
 
     /// Has the model sort a look's clips again. False when it did not answer in a usable way.

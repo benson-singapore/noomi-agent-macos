@@ -38,6 +38,7 @@ struct WardrobeSettings: View {
             }
         }
         .onAppear { Task { if looks.isConfigured { await looks.refresh() } } }
+        .task(id: looks.looks.map(\.id)) { await model.nameLooks() }
         .sheet(item: $viewing) { look in
             LookVideos(store: looks, look: look, retag: { await model.retag(look) }) { choose(look) }
         }
@@ -117,6 +118,7 @@ struct WardrobeSettings: View {
         HStack(alignment: .center, spacing: 10) {
             title("形象库")
             FavoritesTabs(favoritesOnly: $settings.prefs.wardrobeFavoritesOnly, count: looks.favoriteCount)
+            GroupFilter(store: looks, group: $settings.prefs.wardrobeGroup)
             Text(status)
                 .font(.caption)
                 .foregroundStyle(looks.error == nil ? Color.secondary : .red)
@@ -132,8 +134,13 @@ struct WardrobeSettings: View {
         }
         if inUse { clipOptions }
         box {
-            let shown = looks.listed(favoritesOnly: settings.prefs.wardrobeFavoritesOnly)
-            if shown.isEmpty {
+            let shown = looks.listed(favoritesOnly: settings.prefs.wardrobeFavoritesOnly,
+                                     group: settings.prefs.wardrobeGroup)
+            if shown.isEmpty, settings.prefs.wardrobeGroup != nil {
+                Text("这个分组里还没有形象。在“全部分组”里点形象下面的“查看视频”，就可以把它分到这里。")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else if shown.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "heart").font(.title2).foregroundStyle(.secondary)
                     Text("还没有收藏的形象").font(.callout)

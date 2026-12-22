@@ -9,6 +9,8 @@ final class WardrobeState {
     /// 0 → 1 while the card pops in.
     var amount = 0.0
     var message = ""
+    /// What is typed into the search field.
+    var query = ""
 }
 
 /// A frosted card of every look, opened by a shortcut at the pointer: pick one and she changes.
@@ -22,7 +24,7 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
     private var observing = false
 
     /// The fewest columns, which the header needs the width of.
-    static let columns = 4
+    static let columns = 5
     static let cell: CGFloat = 104
     static let spacing: CGFloat = 10
     static let margin: CGFloat = 18
@@ -61,6 +63,7 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
             Task { await model.looks.refresh() }
         }
         state.amount = 0
+        state.query = ""
         state.visible = true
         corner = nil
         place(at: NSEvent.mouseLocation)
@@ -110,7 +113,7 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
         let prefs = model.settings.prefs
         return state.source == .local
             ? model.avatars.outfits.count
-            : model.looks.listed(favoritesOnly: prefs.wardrobeFavoritesOnly).count
+            : model.looks.listed(favoritesOnly: prefs.wardrobeFavoritesOnly, group: prefs.wardrobeGroup).count
     }
 
     private var origin = NSPoint.zero
@@ -220,6 +223,8 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
         }) { clickMonitors.append(local) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, state.visible, panel.attachedSheet == nil, event.keyCode == 53 else { return event }
+            // Esc first cancels what an input method is still composing.
+            if (panel.firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
             close()
             return nil
         }
@@ -245,7 +250,18 @@ private struct WardrobeRoot: View {
     private var inUse: Bool { model.settings.prefs.outfitID == Outfit.dailyID }
     private let radius: CGFloat = 26
     private var favoritesOnly: Bool { model.settings.prefs.wardrobeFavoritesOnly }
-    private var shown: [Look] { looks.listed(favoritesOnly: favoritesOnly) }
+    private var shown: [Look] {
+        let listed = looks.listed(favoritesOnly: favoritesOnly, group: model.settings.prefs.wardrobeGroup)
+        let query = state.query.filter { !$0.isWhitespace }.lowercased()
+        return query.isEmpty ? listed : listed.filter { matches(looks.name($0), query) }
+    }
+
+    /// Fuzzy: the typed characters appear in the name in this order, not necessarily side by side.
+    private func matches(_ name: String, _ query: String) -> Bool {
+        var rest = Substring(query)
+        for character in name.lowercased() where character == rest.first { rest.removeFirst() }
+        return rest.isEmpty
+    }
     private var source: WardrobeSource { state.source }
 
     var body: some View {
@@ -259,6 +275,9 @@ private struct WardrobeRoot: View {
         .background { WindowDragArea() }
         .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
         .clipShape(.rect(cornerRadius: radius))
+        .task(id: state.visible ? looks.looks.map(\.id) : []) {
+            if state.visible { await model.nameLooks() }
+        }
         .sheet(item: $viewing) { look in
             LookVideos(store: looks, look: look, retag: { await model.retag(look) }) { choose(look) }
         }
@@ -282,14 +301,18 @@ private struct WardrobeRoot: View {
                 FavoritesTabs(favoritesOnly: Binding(get: { favoritesOnly },
                                                      set: { model.settings.prefs.wardrobeFavoritesOnly = $0 }),
                               count: looks.favoriteCount, glass: true)
+                GroupFilter(store: looks, group: Binding(get: { model.settings.prefs.wardrobeGroup },
+                                                         set: { model.settings.prefs.wardrobeGroup = $0 }), glass: true)
+                searchField
                 if looks.isLoading { ProgressView().controlSize(.small) }
             }
             WindowDragArea()
-                .frame(minWidth: 24)
+                .frame(minWidth: 8)
                 .help("拖动这里可以移动换装窗口")
             if source == .daily {
                 if let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
                     Button("换回今日") { choose(newest) }
+                        .fixedSize()
                         .buttonStyle(.plain)
                         .font(.callout)
                         .padding(.horizontal, 10).padding(.vertical, 4)
@@ -301,6 +324,26 @@ private struct WardrobeRoot: View {
             roundButton("xmark", help: "关闭", action: close)
         }
         .frame(height: WardrobePanelController.header)
+    }
+
+    private var searchField: some View {
+        @Bindable var state = state
+        return HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索名称", text: $state.query)
+                .textFieldStyle(.plain)
+            if !state.query.isEmpty {
+                Button("清除", systemImage: "xmark.circle.fill") { state.query = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(minWidth: 60, maxWidth: 200)
+        .background(.white.opacity(0.14), in: .capsule)
     }
 
     private func roundButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -316,7 +359,9 @@ private struct WardrobeRoot: View {
 
     private var empty: some View {
         VStack(spacing: 8) {
-            Text(looks.error ?? (favoritesOnly && !looks.looks.isEmpty ? "还没有收藏。点形象右上角的爱心，就会出现在这里。"
+            Text(looks.error ?? (!state.query.isEmpty && !looks.looks.isEmpty ? "没有名称匹配的形象。"
+                 : model.settings.prefs.wardrobeGroup != nil && !looks.looks.isEmpty ? "这个分组里还没有形象。点形象下面的“查看动作”可以分组。"
+                 : favoritesOnly && !looks.looks.isEmpty ? "还没有收藏。点形象右上角的爱心，就会出现在这里。"
                  : looks.isConfigured ? (looks.isLoading ? "正在拉取形象…" : "还没有形象，点右上角刷新。") : "还没有配置形象接口，请到 设置 → 换装 里填写。"))
                 .font(.callout)
                 .foregroundStyle(looks.error == nil ? Color.secondary : Color.red)
@@ -415,10 +460,11 @@ private struct WardrobeCard: View {
                     .overlay { Circle().stroke(selected ? Color.pink : .clear, lineWidth: 3).padding(-4) }
                     .scaleEffect(hovering ? 1.07 : 1)
                     .shadow(color: .black.opacity(0.18), radius: hovering ? 6 : 3, y: 2)
-                Text(look.id == store.looks.first?.id ? "\(look.title) · 最新" : look.title)
+                Text(look.id == store.looks.first?.id ? "\(store.name(look)) · 最新" : store.name(look))
                     .font(.caption)
                     .foregroundStyle(selected ? Color.pink : .primary)
                     .lineLimit(1)
+                    .truncationMode(.middle)
             }
             .frame(width: WardrobePanelController.cell, height: WardrobePanelController.cell + 8)
             .contentShape(.rect)

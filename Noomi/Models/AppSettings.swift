@@ -90,6 +90,8 @@ struct Preferences: Codable {
     var bubbleSeconds = 12.0
     /// The wardrobe lists only hearted looks.
     var wardrobeFavoritesOnly = false
+    /// The wardrobe lists only this group of looks; unset lists all.
+    var wardrobeGroup: String?
     /// The quick wardrobe's size once it has been dragged; until then it fits what it lists.
     var wardrobeWidth: Double?
     var wardrobeHeight: Double?

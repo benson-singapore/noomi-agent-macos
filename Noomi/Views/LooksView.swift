@@ -68,6 +68,8 @@ struct PillTabs: View {
             }
         }
         .padding(3)
+        // The tabs keep their full width; a crowded row must not wrap their titles.
+        .fixedSize()
         .background(glass ? AnyShapeStyle(.white.opacity(0.14)) : AnyShapeStyle(.quaternary.opacity(0.7)), in: .capsule)
         .animation(.snappy(duration: 0.2), value: selection)
     }
@@ -102,6 +104,81 @@ struct FavoritesTabs: View {
     var body: some View {
         PillTabs(items: [.init(title: "全部"), .init(title: count > 0 ? "收藏 \(count)" : "收藏", symbol: "heart.fill")],
                  selection: Binding(get: { favoritesOnly ? 1 : 0 }, set: { favoritesOnly = $0 == 1 }), glass: glass)
+    }
+}
+
+/// Picks which group the list shows, and opens the group editor.
+struct GroupFilter: View {
+    let store: LookStore
+    @Binding var group: String?
+    var glass = false
+    @State private var managing = false
+
+    var body: some View {
+        Menu {
+            Picker("分组", selection: $group) {
+                Text("全部分组").tag(String?.none)
+                ForEach(store.groups, id: \.self) { Text($0).tag(Optional($0)) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+            Divider()
+            Button("管理分组…") { managing = true }
+        } label: {
+            Label(group ?? "分组", systemImage: "folder").font(.system(size: 12))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(glass ? AnyShapeStyle(.white.opacity(0.14)) : AnyShapeStyle(.quaternary.opacity(0.7)), in: .capsule)
+        .sheet(isPresented: $managing) { GroupEditor(store: store) }
+    }
+}
+
+/// Adds, renames and deletes the groups.
+struct GroupEditor: View {
+    let store: LookStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var added = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("管理分组").font(.headline)
+            ForEach(store.groups, id: \.self) { GroupRow(store: store, name: $0) }
+            HStack {
+                TextField("新分组名称", text: $added).onSubmit(add)
+                Button("添加", action: add)
+            }
+            Text("改名后按回车生效。删除分组不会删除里面的形象。")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Spacer()
+                Button("完成") { dismiss() }
+            }
+        }
+        .padding(20)
+        .frame(width: 300)
+    }
+
+    private func add() {
+        if store.addGroup(added) { added = "" }
+    }
+}
+
+private struct GroupRow: View {
+    let store: LookStore
+    let name: String
+    @State private var text = ""
+
+    var body: some View {
+        HStack {
+            TextField("分组名称", text: $text)
+                .onSubmit { if !store.renameGroup(name, to: text) { text = name } }
+            Button("删除", systemImage: "trash") { store.removeGroup(name) }
+                .labelStyle(.iconOnly)
+        }
+        .onAppear { text = name }
     }
 }
 
@@ -143,7 +220,7 @@ struct LookCard: View {
     }
 
     private var card: some View {
-        AvatarCard(title: look.id == store.looks.first?.id ? "\(look.title) · 最新" : look.title,
+        AvatarCard(title: look.id == store.looks.first?.id ? "\(store.name(look)) · 最新" : store.name(look),
                    selected: selected, action: pick) {
             Color.white
                 .overlay {
@@ -176,6 +253,7 @@ struct LookVideos: View {
     @State private var loading = true
     @State private var sorting = false
     @State private var sortFailed = false
+    @State private var managingGroups = false
     @State private var dragging = false
     @State private var zoom = LookVideo.defaultZoom
     @State private var focusY = LookVideo.defaultFocusY
@@ -183,7 +261,7 @@ struct LookVideos: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("\(look.title)的形象视频").font(.headline)
+                Text("\(store.name(look))的形象视频").font(.headline).lineLimit(1)
                 Spacer()
                 Button {
                     sorting = true
@@ -199,7 +277,18 @@ struct LookVideos: View {
                 .disabled(clips.count < 2 || sorting)
                 .help("让 AI 重新判断每段视频适合什么场景，每段最多两个")
             }
-            framingControls
+            HStack {
+                Picker("分组", selection: Binding(get: { store.grouping[look.id] },
+                                                 set: { store.setGroup($0, of: look) })) {
+                    Text("未分组").tag(String?.none)
+                    ForEach(store.groups, id: \.self) { Text($0).tag(Optional($0)) }
+                }
+                .fixedSize()
+                Button("管理分组…") { managingGroups = true }
+                    .padding(.trailing, 8)
+                framingControls
+            }
+            .sheet(isPresented: $managingGroups) { GroupEditor(store: store) }
             if sortFailed {
                 Text("AI 没有给出可用的分配，请稍后再试，或在每段视频下面手动选择。")
                     .font(.footnote).foregroundStyle(.red)

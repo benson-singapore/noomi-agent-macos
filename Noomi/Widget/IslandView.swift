@@ -129,11 +129,8 @@ struct IslandView: View {
                     Image(systemName: "checkmark").foregroundStyle(.green)
                 }
             } else {
-                Image(systemName: "speaker.wave.2.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .symbolEffect(.variableColor.iterative.reversing, options: .repeating)
-                    .accessibilityLabel("朗读")
+                RingingBell()
+                    .accessibilityLabel("有新消息，点一下听")
             }
         } else if state.live == nil, let clock {
             clockControl(clock)
@@ -288,6 +285,24 @@ private struct Wiggle: ViewModifier {
             .onAppear {
                 withAnimation(.easeInOut(duration: fast ? 0.12 : 0.35).repeatForever()) { on = true }
             }
+    }
+}
+
+/// A bell that rings for a moment and rests, for something waiting to be heard.
+private struct RingingBell: View {
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            let t = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.2)
+            // Swings that die down over the first second, then stillness.
+            let ring = t < 1.1 ? sin(t * 26) * 22 * (1 - t / 1.1) : 0
+            Image(systemName: "bell.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.yellow)
+                .rotationEffect(.degrees(ring), anchor: .top)
+                .overlay(alignment: .topTrailing) {
+                    Circle().fill(.red).frame(width: 7, height: 7).offset(x: 2, y: -1)
+                }
+        }
     }
 }
 

@@ -29,7 +29,7 @@ enum IdleShow {
         switch slot {
         case .working: 15
         case .thinking: 10
-        case .waking, .celebrate, .idle, .flirt, .show: 5
+        default: 5
         }
     }
 }

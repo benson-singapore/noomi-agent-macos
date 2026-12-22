@@ -305,15 +305,19 @@ extension LookVideos {
     /// What a clip is for, changed by hand. A clip that has none is never played.
     fileprivate func sceneMenu(_ clip: LookClip) -> some View {
         Menu {
-            ForEach(LookSlot.allCases, id: \.self) { slot in
-                Toggle(slot.title, isOn: Binding(
-                    get: { clip.video.slots.contains(slot) },
-                    set: { on in
-                        var slots = clip.video.slots.filter { $0 != slot }
-                        if on { slots.append(slot) }
-                        store.setSlots(look.id, clip: clip.id, slots)
-                        clips = store.clips(look)
-                    }))
+            ForEach(LookSlot.core + [nil] + LookSlot.extra.map(Optional.some), id: \.self) { slot in
+                if let slot {
+                    Toggle(slot.title, isOn: Binding(
+                        get: { clip.video.slots.contains(slot) },
+                        set: { on in
+                            var slots = clip.video.slots.filter { $0 != slot }
+                            if on { slots.append(slot) }
+                            store.setSlots(look.id, clip: clip.id, slots)
+                            clips = store.clips(look)
+                        }))
+                } else {
+                    Divider()
+                }
             }
         } label: {
             Text(clip.video.slots.isEmpty ? "未选场景（不会播放）" : clip.video.slots.map(\.title).joined(separator: " · "))

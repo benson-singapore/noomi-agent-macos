@@ -5,6 +5,13 @@ import Observation
 /// bring clips with all sorts of names, which are sorted into these.
 enum LookSlot: String, CaseIterable, Codable {
     case idle, working, waking, thinking, celebrate, flirt, show
+    /// Situations that used to share the standby clip; they play it until clips are made for them.
+    case listening, speaking, poked, confused, sleepy, bored, daydream, resting
+
+    /// The ones every look should have a clip for.
+    static let core: [LookSlot] = [.idle, .working, .waking, .thinking, .celebrate, .flirt, .show]
+    /// Optional: without a clip of their own they borrow the nearest one.
+    static let extra: [LookSlot] = allCases.filter { !core.contains($0) }
 
     /// Which situations a clip is for, judging by its file name alone.
     static func guess(_ fileName: String) -> [LookSlot] {
@@ -16,6 +23,14 @@ enum LookSlot: String, CaseIterable, Codable {
             (.waking, ["waking", "wake", "stretch", "yawn", "sleep"]),
             (.flirt, ["kiss", "heart", "wink", "pout", "blush", "cute", "shy", "love", "tease"]),
             (.show, ["spin", "twirl", "turn", "pose", "hips", "beckon", "wave", "hair", "flip", "dance", "walk", "show"]),
+            (.listening, ["listen", "nod", "attentive"]),
+            (.speaking, ["talk", "speak", "chat"]),
+            (.poked, ["poke", "startle", "surprise"]),
+            (.confused, ["confus", "dizzy", "oops", "sorry", "puzzle"]),
+            (.sleepy, ["doze", "nap", "drows", "sleepy"]),
+            (.bored, ["bored", "sigh", "yawn"]),
+            (.daydream, ["daydream", "stare", "blank", "zoning"]),
+            (.resting, ["coffee", "relax", "rest", "tea"]),
         ]
         let found = table.filter { $0.1.contains { name.contains($0) } }.map(\.0)
         return found.isEmpty ? [.idle] : limited(found)
@@ -30,15 +45,48 @@ enum LookSlot: String, CaseIterable, Codable {
         return Array((unique.filter { $0 != .idle } + unique.filter { $0 == .idle }).prefix(2))
     }
 
+    /// Makes sure every situation is played by at least one clip, so no interaction goes without
+    /// its expression. Missing ones go to the clip with the most room, or take over a situation
+    /// that another clip covers as well. A clip keeps two at most, so with fewer than four clips
+    /// some situations stay uncovered.
+    static func covering(_ assignment: [[LookSlot]]) -> [[LookSlot]] {
+        var result = assignment.map(limited)
+        guard !result.isEmpty else { return result }
+        func count(_ slot: LookSlot) -> Int { result.filter { $0.contains(slot) }.count }
+        for slot in core where count(slot) == 0 {
+            if let index = result.indices.filter({ result[$0].count < 2 }).min(by: { result[$0].count < result[$1].count }) {
+                result[index].append(slot)
+                continue
+            }
+            // Every clip is full: take the place of a situation that is covered twice over.
+            let spare = result.indices.compactMap { index -> (Int, LookSlot, Int)? in
+                guard let doubled = result[index].filter({ count($0) > 1 }).max(by: { count($0) < count($1) })
+                else { return nil }
+                return (index, doubled, count(doubled))
+            }
+            if let (index, doubled, _) = spare.max(by: { $0.2 < $1.2 }),
+               let position = result[index].firstIndex(of: doubled) {
+                result[index][position] = slot
+            }
+        }
+        return result
+    }
+
     init(mood: Mood) {
         self = switch mood {
         case .thinking: .thinking
         case .working, .focusing: .working
-        case .resting: .idle
+        case .resting: .resting
         case .happy: .celebrate
-        case .poked: .flirt
+        case .poked: .poked
         case .acting(let slot): slot
-        case .calm, .daydream, .bored, .sleepy, .listening, .speaking, .confused: .idle
+        case .calm: .idle
+        case .daydream: .daydream
+        case .bored: .bored
+        case .sleepy: .sleepy
+        case .listening: .listening
+        case .speaking: .speaking
+        case .confused: .confused
         }
     }
 
@@ -48,6 +96,7 @@ enum LookSlot: String, CaseIterable, Codable {
         case .flirt: [.celebrate, .show, .idle]
         case .show: [.waking, .celebrate, .idle]
         case .idle: []
+        case .poked: [.flirt, .celebrate, .show, .idle]
         default: [.idle]
         }
     }
@@ -62,6 +111,14 @@ enum LookSlot: String, CaseIterable, Codable {
         case .waking: "早安、伸懒腰、打哈欠、刚睡醒"
         case .flirt: "撒娇、飞吻、比心、眨眼、被戳了、害羞卖萌"
         case .show: "展示穿搭、转圈、摆姿势、招手叫人、打招呼"
+        case .listening: "认真听用户说话、前倾、点头"
+        case .speaking: "正在说话、嘴型开合、配合手势"
+        case .poked: "被用户戳了一下、吓一跳、害羞躲开"
+        case .confused: "出错了、疑惑、晕乎乎、抱歉"
+        case .sleepy: "打瞌睡、犯困、趴下、闭眼"
+        case .bored: "无聊、托腮发呆、东张西望、叹气"
+        case .daydream: "放空、出神、慢慢眨眼"
+        case .resting: "休息、喝咖啡、放松"
         }
     }
 }
@@ -70,7 +127,8 @@ extension LookSlot {
     /// The clips are framed differently; keep the face large inside a small circle.
     var framing: AvatarView.Framing {
         switch self {
-        case .idle, .flirt, .show: .init(zoom: 1.25, focus: CGPoint(x: 0.5, y: 0.1))
+        case .idle, .flirt, .show, .listening, .speaking, .poked, .confused, .sleepy, .bored, .daydream, .resting:
+            .init(zoom: 1.25, focus: CGPoint(x: 0.5, y: 0.1))
         case .working: .init(zoom: 1.2, focus: CGPoint(x: 0.3, y: 0.1))
         case .waking: .init(zoom: 1.12, focus: CGPoint(x: 0.5, y: 0.2))
         case .thinking: .init(zoom: 1.65, focus: CGPoint(x: 0.5, y: 0.06))
@@ -80,13 +138,21 @@ extension LookSlot {
 
     var title: String {
         switch self {
-        case .idle: "待机 · 发呆 · 说话"
+        case .idle: "待机"
         case .thinking: "思考中"
         case .working: "工作"
         case .celebrate: "开心"
         case .waking: "伸懒腰"
         case .flirt: "撒娇"
         case .show: "展示"
+        case .listening: "听你说"
+        case .speaking: "说话"
+        case .poked: "被戳"
+        case .confused: "出错"
+        case .sleepy: "瞌睡"
+        case .bored: "无聊"
+        case .daydream: "发呆"
+        case .resting: "休息"
         }
     }
 }

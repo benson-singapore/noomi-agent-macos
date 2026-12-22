@@ -354,14 +354,18 @@ struct OutfitEditor: View {
 
     private func sceneMenu(_ clip: OutfitClip) -> some View {
         Menu {
-            ForEach(LookSlot.allCases, id: \.self) { slot in
-                Toggle(slot.title, isOn: Binding(
-                    get: { clip.slots.contains(slot) },
-                    set: { on in
-                        var slots = clip.slots.filter { $0 != slot }
-                        if on { slots.append(slot) }
-                        library.setScenes(slots, of: clip.id, in: id)
-                    }))
+            ForEach(LookSlot.core + [nil] + LookSlot.extra.map(Optional.some), id: \.self) { slot in
+                if let slot {
+                    Toggle(slot.title, isOn: Binding(
+                        get: { clip.slots.contains(slot) },
+                        set: { on in
+                            var slots = clip.slots.filter { $0 != slot }
+                            if on { slots.append(slot) }
+                            library.setScenes(slots, of: clip.id, in: id)
+                        }))
+                } else {
+                    Divider()
+                }
             }
         } label: {
             Text(clip.slots.isEmpty ? "未选场景（不会播放）" : clip.slots.map(\.title).joined(separator: " · "))

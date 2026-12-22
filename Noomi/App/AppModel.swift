@@ -781,8 +781,9 @@ final class AppModel {
         guard let clips = looks.looks.first(where: { $0.id == look.id })?.clips ?? look.clips, clips.count > 1,
               let result = await sceneAssignments(names: clips.map(\.name))
         else { return false }
+        let covered = LookSlot.covering(clips.indices.map { result[$0] ?? [.idle] })
         var scenes: [Int: [LookSlot]] = [:]
-        for (index, clip) in clips.enumerated() { scenes[clip.id] = result[index] ?? [.idle] }
+        for (index, clip) in clips.enumerated() { scenes[clip.id] = covered[index] }
         looks.setScenes(look.id, scenes)
         return true
     }
@@ -791,9 +792,8 @@ final class AppModel {
     func retag(outfit id: String) async -> Bool {
         let clips = avatars.outfit(id).actions
         guard clips.count > 1, let result = await sceneAssignments(names: clips.map(\.name)) else { return false }
-        for (index, clip) in clips.enumerated() {
-            avatars.setScenes(LookSlot.limited(result[index] ?? [.idle]), of: clip.id, in: id)
-        }
+        let covered = LookSlot.covering(clips.indices.map { result[$0] ?? [.idle] })
+        for (index, clip) in clips.enumerated() { avatars.setScenes(covered[index], of: clip.id, in: id) }
         return true
     }
 
@@ -815,7 +815,8 @@ final class AppModel {
         规则：
         1. 每个视频只给最合适的 1 个场景，最多 2 个；不要给一个视频分配很多场景，否则它会一直出现。
         2. idle 是最常用的场景，请分给多个视频（至少 2 个，视频多就多分几个），让待机时有变化。
-        3. 其他场景只分给真正贴切的视频，没有贴切的就不分。
+        3. 前 7 个场景（idle、working、waking、thinking、celebrate、flirt、show）每个都至少要分给 1 个视频，不能没人用；没有特别贴切的，就选最接近的那个视频。
+        4. 其余的场景（listening、speaking、poked、confused、sleepy、bored、daydream、resting）只分给文件名明确对应的视频，没有就不分。
         只输出一个 JSON 对象，键是场景名，值是视频编号数组，例如 {"idle":[0,2,3],"flirt":[1]}。不要解释，不要代码块。
         """
         guard let reply = await oneShot(prompt, timeout: 90, plain: true),

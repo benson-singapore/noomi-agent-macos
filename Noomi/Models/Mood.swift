@@ -29,7 +29,7 @@ enum Mood: Equatable {
         case .acting(.celebrate): "⭐️"
         case .acting(.flirt): "😘"
         case .acting(.show): "💃"
-        case .acting(.idle): nil
+        case .acting: nil
         }
     }
 
@@ -52,7 +52,7 @@ enum Mood: Equatable {
         case .acting(.celebrate): "开心～"
         case .acting(.flirt): "撒娇中"
         case .acting(.show): "臭美一下"
-        case .acting(.idle): "在呢"
+        case .acting: "在呢"
         }
     }
 }

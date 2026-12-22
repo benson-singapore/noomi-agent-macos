@@ -582,8 +582,14 @@ final class WebPanelController: NSObject {
             let width = min(size.width, screen.width - 2 * gap)
             let onRight = body.minX - gap - width < screen.minX
             state.onRight = onRight
-            let y = max(body.minY - pad, screen.minY - pad + 4)
-            let height = min(size.height + 2 * pad, screen.maxY - y)
+            let wanted = min(size.height + 2 * pad, screen.height + 2 * pad - 8)
+            var y = max(body.minY - pad, screen.minY - pad + 4)
+            if y + wanted > screen.maxY + pad - 4 {
+                // No room above: the top stays beside the character and it grows downwards instead.
+                let top = min(body.maxY + pad, screen.maxY + pad - 4)
+                y = max(top - wanted, screen.minY - pad + 4)
+            }
+            let height = min(wanted, screen.maxY + pad - 4 - y)
             var x = onRight ? body.maxX + gap - pad : body.minX - gap - width - pad
             x = min(max(x, screen.minX - pad + 4), screen.maxX - width - pad - 4)
             frame = NSRect(x: x, y: y, width: width + 2 * pad, height: height)

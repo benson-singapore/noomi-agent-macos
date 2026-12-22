@@ -99,7 +99,7 @@ struct IslandView: View {
 
     private var avatar: some View {
         let media = model.avatarMedia
-        let side = state.barHeight - 12
+        let side = state.barHeight - 8
         return AvatarView(url: media.url, framing: media.framing, headers: media.headers, isVideo: media.isVideo)
             .frame(width: side, height: side)
             .background(.white)

@@ -128,6 +128,9 @@ final class IslandController: NSObject {
     }
 
     private func show() {
+        // Called while it was on its way out: that is over, it has to come in again from the start.
+        // Cancelling alone would leave it half-way, collapsed and see-through.
+        if hideTask != nil { visible = false }
         hideTask?.cancel()
         hideTask = nil
         guard !visible else { return }

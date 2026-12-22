@@ -16,10 +16,11 @@ struct CaptionOverlay: View {
     let layout: CaptionLayout
 
     static let padding: CGFloat = 14
-    static func width(scale: CGFloat) -> CGFloat { max(280, 300 * scale) }
-    static func height(scale: CGFloat) -> CGFloat { max(420, 440 * scale) }
+    // A bigger character does not make the words bigger; a smaller one still shrinks them.
+    static func width(scale: CGFloat) -> CGFloat { max(280, 300 * min(scale, 1)) }
+    static func height(scale: CGFloat) -> CGFloat { max(420, 440 * min(scale, 1)) }
 
-    private var scale: CGFloat { model.settings.prefs.scale }
+    private var scale: CGFloat { min(model.settings.prefs.scale, 1) }
 
     var body: some View {
         let edge: Alignment = layout.below ? .top : .bottom

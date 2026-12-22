@@ -27,8 +27,9 @@ struct ChatOverlay: View {
     /// Roughly how tall the folded card is, to centre it on the pointer.
     static let foldedCardHeight: CGFloat = 104
 
-    static func barWidth(scale: CGFloat) -> CGFloat { max(280, 300 * scale) }
-    static func barHeight(scale: CGFloat) -> CGFloat { max(40, 40 * scale) }
+    /// A bigger character does not make the input bigger; a smaller one still shrinks it a little.
+    static func barWidth(scale: CGFloat) -> CGFloat { max(280, 300 * min(scale, 1)) }
+    static func barHeight(scale: CGFloat) -> CGFloat { max(40, 40 * min(scale, 1)) }
 
     private var rich: Bool { model.inputStyle == .rich }
 
@@ -74,7 +75,7 @@ private struct InputBar: View {
         HStack(alignment: .bottom, spacing: 8) {
             TextField("和 \(model.settings.prefs.name) 说点什么…", text: $model.draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14 * scale))
+                .font(.system(size: 14 * min(scale, 1)))
                 .lineLimit(1...5)
                 .focused($focused)
                 .onSubmit(submit)

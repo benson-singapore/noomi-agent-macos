@@ -102,6 +102,11 @@ struct Preferences: Codable {
     var fullScreenKeyCode = 4
     var fullScreenKeyModifiers = 4096
     var fullScreenKeyLabel = "⌃H"
+    /// Hides her from the desktop altogether, and brings her back; ⌃⇧H unless changed.
+    var hideHotKey = true
+    var hideKeyCode = 4
+    var hideKeyModifiers = 4608
+    var hideKeyLabel = "⌃⇧H"
     /// Pomodoro clock, in minutes.
     var pomodoroFocus = 25.0
     var pomodoroShort = 5.0

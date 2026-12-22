@@ -77,6 +77,10 @@ final class AppModel {
     var coveredByFullScreen = false
     /// The same for the screen with the camera housing, where the island is.
     var islandCovered = false
+    /// Put away on purpose: nothing but her own shortcut or the menu brings her back, whatever else opens.
+    var hiddenByUser = false
+    /// The shortcut for hiding her was refused by the system.
+    var hideKeyConflict = false
     /// The shortcut for showing over full-screen apps was refused by the system.
     var fullScreenKeyConflict = false
     /// The wardrobe shortcut was refused by the system.

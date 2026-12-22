@@ -68,6 +68,25 @@ struct LookSettings: View {
                         Text("这个组合已被别的程序占用，请换一个。").font(.footnote).foregroundStyle(.red)
                     }
                 }
+                Toggle("快捷键隐藏 / 显示桌面上的她", isOn: $settings.prefs.hideHotKey)
+                if settings.prefs.hideHotKey {
+                    LabeledContent("快捷键") {
+                        HStack {
+                            ShortcutRecorder(code: $settings.prefs.hideKeyCode, modifiers: $settings.prefs.hideKeyModifiers,
+                                             label: $settings.prefs.hideKeyLabel)
+                            Button("恢复默认") {
+                                settings.prefs.hideKeyCode = 4
+                                settings.prefs.hideKeyModifiers = 4608
+                                settings.prefs.hideKeyLabel = "⌃⇧H"
+                            }
+                        }
+                    }
+                    if model.hideKeyConflict {
+                        Text("这个组合已被别的程序占用，请换一个。").foregroundStyle(.red).font(.footnote)
+                    }
+                }
+                Text("隐藏后桌面上看不到她，用快捷键打开音乐、网页时也不会把她带出来，只有再按一次这个快捷键（或菜单栏图标里的“显示挂件”）才会回来。顶部的灵动岛不受影响，照常显示对话、语音、番茄钟和她的提醒。")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Toggle("快捷键切换（全屏时显示 / 隐藏）", isOn: $settings.prefs.fullScreenHotKey)
                 if settings.prefs.fullScreenHotKey {
                     LabeledContent("快捷键") {

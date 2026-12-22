@@ -68,7 +68,7 @@ final class WidgetController: NSObject {
         model.openWebPanel = { [weak self] in self?.toggleWebPanel($0) }
         model.openSite = { [weak self] id, query in
             guard let self else { return }
-            if !avatarPanel.isVisible { avatarPanel.orderFrontRegardless() }
+            if !avatarPanel.isVisible, !model.hiddenByUser { avatarPanel.orderFrontRegardless() }
             web.run(id, query: query)
         }
         model.nowPlaying = { [weak self] in await self?.web.nowPlaying() ?? [] }
@@ -433,7 +433,7 @@ final class WidgetController: NSObject {
 
     /// Clicking her gives the slim bar; the shortcut gives the card, at the pointer.
     func toggleWebPanel(_ id: UUID) {
-        if !avatarPanel.isVisible { avatarPanel.orderFrontRegardless() }
+        if !avatarPanel.isVisible, !model.hiddenByUser { avatarPanel.orderFrontRegardless() }
         web.toggle(id)
     }
 
@@ -446,7 +446,7 @@ final class WidgetController: NSObject {
     }
 
     func openInput(rich: Bool = false) {
-        if !avatarPanel.isVisible { avatarPanel.orderFrontRegardless() }
+        if !avatarPanel.isVisible, !model.hiddenByUser { avatarPanel.orderFrontRegardless() }
         model.inputStyle = rich ? .rich : .simple
         if rich {
             let pointer = NSEvent.mouseLocation
@@ -478,14 +478,15 @@ final class WidgetController: NSObject {
 
     func toggleVisibility() {
         if avatarPanel.isVisible {
+            model.hiddenByUser = true
             web.close(allowingMini: false)
             web.mini.dismiss()
             closeInput()
-            model.stop()
             avatarPanel.orderOut(nil)
             chatPanel.orderOut(nil)
             captionPanel.orderOut(nil)
         } else {
+            model.hiddenByUser = false
             avatarPanel.orderFrontRegardless()
         }
     }
@@ -590,7 +591,7 @@ final class WidgetController: NSObject {
         ])
         menu.addItem(.separator())
         menu.addItem(ActionMenuItem("设置…", key: ",") { [windows] in windows.showSettings() })
-        menu.addItem(ActionMenuItem(avatarPanel.isVisible ? "隐藏挂件" : "显示挂件") { [weak self] in
+        menu.addItem(ActionMenuItem(avatarPanel.isVisible ? "隐藏挂件（\(prefs.hideKeyLabel)）" : "显示挂件（\(prefs.hideKeyLabel)）") { [weak self] in
             self?.toggleVisibility()
         })
         menu.addItem(ActionMenuItem("退出 Noomi", key: "q") { NSApp.terminate(nil) })

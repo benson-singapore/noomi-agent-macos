@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 
@@ -541,6 +542,7 @@ final class LookStore {
             for look in looks where (look.photoPath ?? look.thumbPath) !=
                 (refreshed[look.id]?.photoPath ?? refreshed[look.id]?.thumbPath) {
                 pictures[look.id] = nil
+                try? FileManager.default.removeItem(at: pictureFile(look.id))
             }
             looks = refreshed.values.sorted { $0.date > $1.date }
             nextOffset = page.next
@@ -666,14 +668,48 @@ final class LookStore {
 
     private var pictures: [Int: Data] = [:]
 
-    /// The look's photo. Kept in memory only, and fetched again next launch.
+    /// Where a look's photo is kept between launches.
+    private func pictureFile(_ id: Int) -> URL {
+        folder.appendingPathComponent("covers/\(id)")
+    }
+
+    @concurrent private nonisolated static func read(_ file: URL) async -> Data? {
+        try? Data(contentsOf: file)
+    }
+
+    /// The look's photo: from memory, else from disk, else downloaded and kept in both.
     func picture(_ look: Look) async -> Data? {
         if let data = pictures[look.id] { return data }
+        let file = pictureFile(look.id)
+        if let data = await Self.read(file) {
+            pictures[look.id] = data
+            return data
+        }
         guard let path = look.photoPath ?? look.thumbPath, let url = remoteURL(path) else { return nil }
         guard let (data, response) = try? await URLSession.shared.data(for: request(url)),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         pictures[look.id] = data
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: file, options: .atomic)
         return data
+    }
+
+    /// Cut-out portraits, so a card scrolled back into view does not decode its photo again.
+    private let portraits = NSCache<NSString, NSImage>()
+
+    func cachedPortrait(_ look: Look) -> NSImage? {
+        portraits.object(forKey: portraitKey(look))
+    }
+
+    func portrait(_ look: Look) async -> NSImage? {
+        if let image = cachedPortrait(look) { return image }
+        guard let data = await picture(look), let image = await Portrait.load(data) else { return nil }
+        portraits.setObject(image, forKey: portraitKey(look))
+        return image
+    }
+
+    private func portraitKey(_ look: Look) -> NSString {
+        "\(look.id) \(look.photoPath ?? look.thumbPath ?? "")" as NSString
     }
 
     // MARK: Gateway

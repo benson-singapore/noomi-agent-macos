@@ -224,7 +224,7 @@ struct LookCard: View {
                    selected: selected, action: pick) {
             Color.white
                 .overlay {
-                    if let image {
+                    if let image = image ?? store.cachedPortrait(look) {
                         Image(nsImage: image).resizable().scaledToFill()
                     }
                 }
@@ -236,7 +236,7 @@ struct LookCard: View {
         }
         .help(look.summary)
         .task(id: look) {
-            if let data = await store.picture(look) { image = Portrait.crop(data) }
+            image = await store.portrait(look)
         }
     }
 }
@@ -473,12 +473,15 @@ extension LookVideos {
 }
 
 /// Cuts head and shoulders out of a full-length picture on a white background.
-enum Portrait {
+nonisolated enum Portrait {
+    /// `crop` away from the main thread, which scrolling needs to itself.
+    @concurrent static func load(_ data: Data) async -> NSImage? { crop(data) }
+
     static func crop(_ data: Data) -> NSImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                   kCGImageSourceCreateThumbnailFromImageAlways: true,
-                  kCGImageSourceThumbnailMaxPixelSize: 900,
+                  kCGImageSourceThumbnailMaxPixelSize: 600,
               ] as CFDictionary)
         else { return nil }
         let figure = bounds(of: image)

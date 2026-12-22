@@ -448,7 +448,7 @@ private struct WardrobeCard: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Color.white
-                    .overlay { if let image { Image(nsImage: image).resizable().scaledToFill() } }
+                    .overlay { if let image = image ?? store.cachedPortrait(look) { Image(nsImage: image).resizable().scaledToFill() } }
                     .overlay {
                         if store.downloadingID == look.id {
                             ProgressView().controlSize(.small).padding(8).background(.regularMaterial, in: .circle)
@@ -474,7 +474,7 @@ private struct WardrobeCard: View {
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
         .help(look.summary)
         .task(id: look) {
-            if let data = await store.picture(look) { image = Portrait.crop(data) }
+            image = await store.portrait(look)
         }
     }
 }

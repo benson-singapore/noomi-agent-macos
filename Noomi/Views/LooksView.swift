@@ -245,6 +245,7 @@ struct LookCard: View {
 struct LookVideos: View {
     let store: LookStore
     let look: Look
+    @Bindable var settings: AppSettings
     /// Has the model sort the clips into situations again; false when it could not.
     let retag: () async -> Bool
     let use: () -> Void
@@ -254,6 +255,9 @@ struct LookVideos: View {
     @State private var sorting = false
     @State private var sortFailed = false
     @State private var managingGroups = false
+    /// The size while an edge is being dragged, and what it was when the drag began.
+    @State private var dragged: CGSize?
+    @State private var resizeStart: CGSize?
     @State private var dragging = false
     @State private var zoom = LookVideo.defaultZoom
     @State private var focusY = LookVideo.defaultFocusY
@@ -262,6 +266,13 @@ struct LookVideos: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("\(store.name(look))的形象视频").font(.headline).lineLimit(1)
+                Picker("每行列数", selection: $settings.prefs.clipColumns) {
+                    ForEach(3...6, id: \.self) { Text("\($0) 列").tag($0) }
+                }
+                .labelsHidden()
+                .fixedSize()
+                .padding(.leading, 8)
+                .help("每行展示几个视频")
                 Spacer()
                 Button {
                     sorting = true
@@ -299,12 +310,12 @@ struct LookVideos: View {
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
             ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(160), spacing: 14), count: 3), spacing: 14) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(clipSide), spacing: 14), count: settings.prefs.clipColumns), spacing: 14) {
                 ForEach(clips) { clip in
                     VStack(spacing: 6) {
                         AvatarView(url: clip.url, framing: clip.video.framing(for: clip.video.slots.first ?? .idle),
                                    headers: store.headers(for: clip.url), isVideo: true)
-                            .frame(width: 160, height: 160)
+                            .frame(width: clipSide, height: clipSide)
                             .background(.white)
                             .clipShape(.rect(cornerRadius: 14))
                             .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.quaternary) }
@@ -313,10 +324,9 @@ struct LookVideos: View {
                     }
                 }
             }
-            .frame(width: 508)
-            .frame(minHeight: 374, alignment: .top)
+            .frame(width: size.width - 40)
             }
-            .frame(maxHeight: 460)
+            .frame(maxHeight: .infinity)
             .overlay {
                 if loading {
                     ProgressView("正在下载视频…")
@@ -333,13 +343,57 @@ struct LookVideos: View {
             }
         }
         .padding(20)
-        .frame(width: 548)
+        .frame(width: size.width, height: size.height)
+        .overlay(alignment: .leading) { ResizeHandle(edge: .left, onResize: resize).frame(width: 8) }
+        .overlay(alignment: .trailing) { ResizeHandle(edge: .right, onResize: resize).frame(width: 8) }
+        .overlay(alignment: .bottom) { ResizeHandle(edge: .bottom, onResize: resize).frame(height: 8) }
+        .overlay {
+            ForEach([ChatResize.Edge.bottomLeft, .bottomRight], id: \.self) {
+                CornerHandle(edge: $0, onResize: resize)
+            }
+        }
         .task {
             clips = store.clips(look)
             loading = false
             zoom = clips.first?.video.zoom ?? LookVideo.defaultZoom
             focusY = clips.first?.video.focusY ?? LookVideo.defaultFocusY
         }
+    }
+
+    /// As dragged now, else as dragged before, else the default; never larger than the screen.
+    private var size: CGSize {
+        dragged ?? fitted(CGSize(width: settings.prefs.clipWindowWidth ?? 728,
+                                 height: settings.prefs.clipWindowHeight ?? 800))
+    }
+
+    private func fitted(_ size: CGSize) -> CGSize {
+        let screen = NSScreen.main?.visibleFrame.size ?? CGSize(width: 1280, height: 800)
+        return CGSize(width: max(640, min(size.width, screen.width - 16)).rounded(),
+                      height: max(480, min(size.height, screen.height - 60)).rounded())
+    }
+
+    private func resize(_ event: ChatResize) {
+        switch event {
+        case .begin:
+            resizeStart = size
+        case .drag(let edge, let dx, let dy):
+            guard let start = resizeStart else { return }
+            // A sheet stays centred, so it widens on both sides: twice the pointer's travel.
+            dragged = fitted(CGSize(width: start.width + 2 * dx * edge.across, height: start.height + dy * edge.up))
+        case .end:
+            if let dragged {
+                settings.prefs.clipWindowWidth = dragged.width
+                settings.prefs.clipWindowHeight = dragged.height
+            }
+            dragged = nil
+            resizeStart = nil
+        }
+    }
+
+    /// What each video gets of the row.
+    private var clipSide: CGFloat {
+        let count = CGFloat(settings.prefs.clipColumns)
+        return ((size.width - 40 - (count - 1) * 14) / count).rounded(.down)
     }
 
     /// Two sliders for the whole set: how large, and which part of the picture is in view.
@@ -413,8 +467,8 @@ extension LookVideos {
                 .font(.caption2).lineLimit(1)
         }
         .menuStyle(.borderlessButton)
-        .fixedSize()
-        .frame(maxWidth: 150)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: min(150, clipSide))
     }
 }
 

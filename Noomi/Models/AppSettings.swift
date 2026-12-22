@@ -92,6 +92,11 @@ struct Preferences: Codable {
     var wardrobeFavoritesOnly = false
     /// The wardrobe lists only this group of looks; unset lists all.
     var wardrobeGroup: String?
+    /// How many videos a row of a look's details shows, 3 to 6.
+    var clipColumns = 3
+    /// The size of a look's details once it has been dragged.
+    var clipWindowWidth: Double?
+    var clipWindowHeight: Double?
     /// The quick wardrobe's size once it has been dragged; until then it fits what it lists.
     var wardrobeWidth: Double?
     var wardrobeHeight: Double?

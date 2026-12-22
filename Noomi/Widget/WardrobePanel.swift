@@ -279,7 +279,7 @@ private struct WardrobeRoot: View {
             if state.visible { await model.nameLooks() }
         }
         .sheet(item: $viewing) { look in
-            LookVideos(store: looks, look: look, retag: { await model.retag(look) }) { choose(look) }
+            LookVideos(store: looks, look: look, settings: model.settings, retag: { await model.retag(look) }) { choose(look) }
         }
         .overlay(alignment: .leading) { ResizeHandle(edge: .left, onResize: resize).frame(width: 8) }
         .overlay(alignment: .trailing) { ResizeHandle(edge: .right, onResize: resize).frame(width: 8) }

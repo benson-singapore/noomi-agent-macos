@@ -37,7 +37,7 @@ struct WardrobeSettings: View {
                 pulled = false
             }
         }
-        .onAppear { Task { if looks.isConfigured { await looks.refresh() } } }
+        .onAppear { Task { if looks.isConfigured, looks.looks.isEmpty { await looks.refresh() } } }
         .task(id: looks.looks.map(\.id)) { await model.nameLooks() }
         .sheet(item: $viewing) { look in
             LookVideos(store: looks, look: look, settings: model.settings, retag: { await model.retag(look) }) { choose(look) }

@@ -59,7 +59,7 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
         hideTask?.cancel()
         hideTask = nil
         state.source = model.settings.prefs.outfitID == Outfit.dailyID ? .daily : .local
-        if state.source == .daily, model.looks.isConfigured, model.looks.looks.isEmpty || stale {
+        if state.source == .daily, model.looks.isConfigured, model.looks.looks.isEmpty {
             Task { await model.looks.refresh() }
         }
         state.amount = 0
@@ -88,12 +88,6 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
             panel.orderOut(nil)
             hideTask = nil
         }
-    }
-
-    /// Not fetched for ten minutes: the list may be out of date.
-    private var stale: Bool {
-        guard let last = model.looks.lastRefresh else { return true }
-        return Date().timeIntervalSince(last) > 600
     }
 
     // MARK: Placement

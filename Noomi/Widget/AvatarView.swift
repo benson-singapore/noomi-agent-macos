@@ -124,6 +124,16 @@ final class AvatarMediaView: NSView {
         videoLayer.videoGravity = .resizeAspectFill
         videoLayer.frame = framedBounds
         layer?.addSublayer(videoLayer)
+        // The picture's own proportions decide what is cut off, so they are needed for framing it.
+        Task { [weak self, weak videoLayer] in
+            guard let track = try? await asset.loadTracks(withMediaType: .video).first,
+                  let size = try? await track.load(.naturalSize),
+                  let transform = try? await track.load(.preferredTransform) else { return }
+            let shown = size.applying(transform)
+            guard let self, let videoLayer else { return }
+            naturalSizes[ObjectIdentifier(videoLayer)] = CGSize(width: abs(shown.width), height: abs(shown.height))
+            needsLayout = true
+        }
         player.play()
         self.player = player
         readiness = videoLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { layer, _ in
@@ -167,6 +177,20 @@ final class AvatarMediaView: NSView {
         }
     }
 
+    /// Proportions of what each layer shows, once known.
+    private var naturalSizes: [ObjectIdentifier: CGSize] = [:]
+
+    /// Where a layer goes so that the focus point decides which part of the *picture* stays in view.
+    /// Filling the frame by gravity alone would crop equally from both ends first, and a focus at
+    /// the top could never bring back what was cut off there.
+    private func framedBounds(for natural: CGSize) -> CGRect {
+        let fill = max(bounds.width / natural.width, bounds.height / natural.height) * framing.zoom
+        let size = CGSize(width: natural.width * fill, height: natural.height * fill)
+        return CGRect(x: (bounds.width - size.width) * framing.focus.x,
+                      y: (bounds.height - size.height) * (1 - framing.focus.y),
+                      width: size.width, height: size.height)
+    }
+
     private var framedBounds: CGRect {
         let size = CGSize(width: bounds.width * framing.zoom, height: bounds.height * framing.zoom)
         // Layer coordinates run upwards, so the top of the picture is at the far end.
@@ -189,6 +213,7 @@ final class AvatarMediaView: NSView {
         imageLayer.contentsGravity = .resizeAspectFill
         imageLayer.contents = first
         layer?.addSublayer(imageLayer)
+        naturalSizes[ObjectIdentifier(imageLayer)] = CGSize(width: first.width, height: first.height)
 
         if frames.count > 1 {
             let animation = CAKeyframeAnimation(keyPath: "contents")
@@ -204,12 +229,18 @@ final class AvatarMediaView: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.sublayers?.forEach {
-            $0.frame = framedBounds
-            if let player = $0 as? AVPlayerLayer {
-                player.videoGravity = framing.whole ? .resizeAspect : .resizeAspectFill
+        let layers = layer?.sublayers ?? []
+        naturalSizes = naturalSizes.filter { entry in layers.contains { ObjectIdentifier($0) == entry.key } }
+        for sub in layers {
+            let natural = naturalSizes[ObjectIdentifier(sub)]
+            let exact = !framing.whole && natural.map { $0.width > 0 && $0.height > 0 } == true
+                && bounds.width > 0 && bounds.height > 0
+            sub.frame = exact ? framedBounds(for: natural!) : framedBounds
+            let gravity: CALayerContentsGravity = exact ? .resize : (framing.whole ? .resizeAspect : .resizeAspectFill)
+            if let player = sub as? AVPlayerLayer {
+                player.videoGravity = exact ? .resize : (framing.whole ? .resizeAspect : .resizeAspectFill)
             } else {
-                $0.contentsGravity = framing.whole ? .resizeAspect : .resizeAspectFill
+                sub.contentsGravity = gravity
             }
         }
         CATransaction.commit()

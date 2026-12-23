@@ -275,6 +275,7 @@ final class LookStore {
     /// What the last refresh found, e.g. "共 5 套，新增 1 套".
     private(set) var note: String?
     private var skipped = 0
+    private var failed = 0
     private var used: [Int: Date] = [:]
     /// Looks the user has hearted; they are kept across refreshes and restarts.
     private(set) var favorites: Set<Int> = []
@@ -489,6 +490,7 @@ final class LookStore {
         defer { isLoading = false }
         do {
             skipped = 0
+            failed = 0
             let known = Set(looks.map(\.id))
             let newestKnown = looks.first?.id
             let oldest = known.min()
@@ -522,7 +524,9 @@ final class LookStore {
                 self.activeID = nil
                 pickedAt = nil
             }
-            note = "共 \(looks.count) 套，新增 \(added) 套" + (skipped > 0 ? "；\(skipped) 条带标签的消息没找到视频，已跳过" : "")
+            note = "共 \(looks.count) 套，新增 \(added) 套"
+                + (skipped > 0 ? "；\(skipped) 条带标签的消息没找到视频，已跳过" : "")
+                + (failed > 0 ? "；\(failed) 套读取失败，再点一次刷新" : "")
             lastRefresh = Date()
             error = looks.isEmpty ? "这个话题里还没有带 \(Self.tag) 的内容" : nil
             if let newest = looks.first, newest.id != newestKnown { pickedAt = nil }
@@ -753,10 +757,20 @@ final class LookStore {
         }
         let tagged = captions.map(\.id).sorted()
         var result: [Look] = []
+        var lastFailure: Error?
         for caption in captions {
             let existing = looks.first { $0.id == caption.id }
             // Albums hold at most ten messages with neighbouring ids; the next caption ends this one's.
-            let nearby = try await list(["limit": "20", "offset_id": String(caption.id + 11)])
+            // One album that cannot be read must not stop the others from being refreshed.
+            let nearby: Listing
+            do {
+                nearby = try await list(["limit": "20", "offset_id": String(caption.id + 11)])
+            } catch {
+                if let existing { result.append(existing) }
+                failed += 1
+                lastFailure = error
+                continue
+            }
             guard let caption = nearby.messages.first(where: { $0.id == caption.id }),
                   caption.text?.contains(Self.tag) == true else { continue }
             let end = tagged.first { $0 > caption.id } ?? Int.max
@@ -789,6 +803,7 @@ final class LookStore {
                                thumbPath: caption.media?.thumb_url, photoPath: caption.media?.url,
                                clips: videos, tagged: hasNewClips ? nil : existing?.tagged))
         }
+        if result.isEmpty, let lastFailure { throw lastFailure }
         return (result.sorted { $0.date > $1.date }, found.next_offset_id ?? 0)
     }
 

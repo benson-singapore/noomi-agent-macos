@@ -248,7 +248,7 @@ struct Look: Codable, Identifiable, Equatable {
 }
 
 /// Loads daily looks from the Telegram gateway and keeps the chosen one on disk.
-/// Today's look takes over every day at 12:05, also from a hand-picked one.
+/// Nothing is fetched on a schedule: `refresh()` pulls the lot, and a new look takes over from a hand-picked one.
 @Observable
 final class LookStore {
     static let tag = "#Noomi穿着"
@@ -268,8 +268,6 @@ final class LookStore {
     private let folder = AppPaths.support.appendingPathComponent("looks", isDirectory: true)
     private var indexURL: URL { folder.appendingPathComponent("index.json") }
     private var activation = 0
-    private var lastAttempt = Date.distantPast
-    private var ticker: Task<Void, Never>?
     /// Which of a situation's clips plays next time; moves on every time that situation ends.
     private var rotation: [LookSlot: Int] = Dictionary(uniqueKeysWithValues: LookSlot.allCases.map { ($0, Int.random(in: 0..<100)) })
     private var randomID: Int?
@@ -321,12 +319,6 @@ final class LookStore {
                 // An older format: start over from the newest page.
                 nextOffset = 0
                 lastRefresh = nil
-            }
-        }
-        ticker = Task { [weak self] in
-            while !Task.isCancelled {
-                await self?.tick()
-                try? await Task.sleep(for: .seconds(30))
             }
         }
     }
@@ -487,45 +479,18 @@ final class LookStore {
         save()
     }
 
-    // MARK: Schedule
-
-    /// The most recent 12:05, local time.
-    static func dailyBoundary(before now: Date) -> Date {
-        let calendar = Calendar.current
-        let today = calendar.date(bySettingHour: 12, minute: 5, second: 0, of: now) ?? now
-        return today <= now ? today : calendar.date(byAdding: .day, value: -1, to: today) ?? today
-    }
-
-    private func tick() async {
-        guard isConfigured, !isLoading else { return }
-        let now = Date()
-        let boundary = Self.dailyBoundary(before: now)
-        let due = (lastRefresh ?? .distantPast) < boundary
-        // The 12:00 post can be late: keep asking until that day's look shows up.
-        let missing = (looks.first?.date ?? .distantPast) < Calendar.current.startOfDay(for: boundary)
-        let wait: TimeInterval = due ? 120 : 1800
-        guard due || missing, now.timeIntervalSince(lastAttempt) >= wait else {
-            // Clips can be missing after a failed download.
-            if let active, missingCount(active) > 0, downloadingID == nil, now.timeIntervalSince(lastAttempt) >= 120 {
-                lastAttempt = now
-                await activate(active)
-            }
-            return
-        }
-        await refresh()
-    }
-
     // MARK: Loading
 
-    /// Rechecks the loaded range and, unless a look was picked since 12:05, shows the newest one.
+    /// Rechecks the loaded range. A look that was not there before takes over from a hand-picked one;
+    /// otherwise the newest is shown unless one was picked.
     func refresh() async {
         guard !isLoading else { return }
         isLoading = true
-        lastAttempt = Date()
         defer { isLoading = false }
         do {
             skipped = 0
             let known = Set(looks.map(\.id))
+            let newestKnown = looks.first?.id
             let oldest = known.min()
             var page = try await fetchLooks(before: nil)
             var refreshed: [Int: Look] = [:]
@@ -560,9 +525,14 @@ final class LookStore {
             note = "共 \(looks.count) 套，新增 \(added) 套" + (skipped > 0 ? "；\(skipped) 条带标签的消息没找到视频，已跳过" : "")
             lastRefresh = Date()
             error = looks.isEmpty ? "这个话题里还没有带 \(Self.tag) 的内容" : nil
-            if let pickedAt, pickedAt < Self.dailyBoundary(before: Date()) { self.pickedAt = nil }
+            if let newest = looks.first, newest.id != newestKnown { pickedAt = nil }
             save()
-            if pickedAt == nil, let newest = looks.first { await activate(newest) }
+            if pickedAt == nil, let newest = looks.first {
+                await activate(newest)
+            } else if let active, missingCount(active) > 0, downloadingID == nil {
+                // Clips can be missing after a failed download.
+                await activate(active)
+            }
         } catch {
             self.error = describe(error)
         }

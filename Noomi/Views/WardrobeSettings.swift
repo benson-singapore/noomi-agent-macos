@@ -174,12 +174,12 @@ struct WardrobeSettings: View {
     private var status: String {
         if let error = looks.error { return error }
         let note = looks.lastRefresh == nil ? nil : looks.note
-        if looks.pickedAt != nil { return "手动挑选中，明天 12:05 换回当日" + (note.map { " · \($0)" } ?? "") }
+        if looks.pickedAt != nil { return "手动挑选中，有新形象时会自动换上" + (note.map { " · \($0)" } ?? "") }
         if let note { return note }
-        guard let date = looks.lastRefresh else { return "每天 12:05 换上当日形象" }
+        guard let date = looks.lastRefresh else { return "点刷新拉取最新形象" }
         let time = date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened,
                                                    locale: Locale(identifier: "zh_CN")))
-        return "每天 12:05 更新 · 上次 \(time)"
+        return "上次刷新 \(time)"
     }
 
     private func choose(_ look: Look) {

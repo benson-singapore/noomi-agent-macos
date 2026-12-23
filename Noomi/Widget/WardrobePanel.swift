@@ -261,6 +261,13 @@ private struct WardrobeRoot: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if source == .daily, let error = looks.error, !shown.isEmpty {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(2)
+                    .padding(.bottom, 4)
+            }
             if source == .local { localGrid } else if shown.isEmpty { empty } else { grid }
         }
         .padding(.horizontal, WardrobePanelController.margin)

@@ -717,7 +717,9 @@ final class LookStore {
 
     func portrait(_ look: Look) async -> NSImage? {
         if let image = cachedPortrait(look) { return image }
-        guard let data = await picture(look), let image = await Portrait.load(data) else { return nil }
+        // Preset photos are drawn to be seen whole; daily ones are cut to head and shoulders.
+        guard let data = await picture(look),
+              let image = kind == .preset ? NSImage(data: data) : await Portrait.load(data) else { return nil }
         portraits.setObject(image, forKey: portraitKey(look))
         return image
     }

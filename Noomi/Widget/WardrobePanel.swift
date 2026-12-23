@@ -256,7 +256,9 @@ private struct WardrobeRoot: View {
         for character in name.lowercased() where character == rest.first { rest.removeFirst() }
         return rest.isEmpty
     }
-    private var source: WardrobeSource { state.source }
+    private var source: WardrobeSource {
+        state.source == .daily && !model.settings.prefs.usesDailyLooks ? .local : state.source
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -311,7 +313,7 @@ private struct WardrobeRoot: View {
                 .frame(minWidth: 8)
                 .help("拖动这里可以移动换装窗口")
             if source == .daily {
-                if let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
+                if source == .daily, let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
                     Button("换回今日") { choose(newest) }
                         .fixedSize()
                         .buttonStyle(.plain)

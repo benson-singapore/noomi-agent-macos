@@ -92,7 +92,9 @@ extension AppSettings {
 
     /// Takes over everything in a bundle.
     func apply(_ bundle: SettingsBundle) {
-        prefs = bundle.prefs
+        var imported = bundle.prefs
+        imported.adoptDailyLooks()
+        prefs = imported
         llmAPIKey = bundle.llmAPIKey
         ttsAPIKey = bundle.ttsAPIKey
         looksAPIKey = bundle.looksAPIKey

@@ -167,7 +167,7 @@ struct LookSettings: View {
             model.settings.apply(bundle)
             if let chats = bundle.chats { model.chats.merge(chats) }
             Task { await model.looks.refresh() }
-            report("已导入。形象库正在按新地址刷新。")
+            report(model.settings.prefs.usesDailyLooks ? "已导入。形象库正在按新地址刷新。" : "已导入。")
         } catch {
             report(error.localizedDescription, failed: true)
         }

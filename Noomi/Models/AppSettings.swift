@@ -102,6 +102,9 @@ struct Preferences: Codable {
     var wardrobeHeight: Double?
     /// Which kind of outfit the wardrobe lists; uploaded ones to begin with.
     var wardrobeSource = WardrobeSource.local
+    /// Daily looks from the user's own server, off until asked for. Unset in settings saved before
+    /// there was a switch; optional so that older backups still import.
+    var dailyLooksEnabled: Bool?
     /// Shown over apps that are full screen too; off, only on the desktop and ordinary windows.
     var fullScreenVisible = true
     /// Switches the above; ⌃H unless changed.
@@ -184,6 +187,20 @@ struct Preferences: Codable {
 
     var outfitID = Outfit.builtInID
     var looksURL = ""
+
+    var usesDailyLooks: Bool { dailyLooksEnabled == true }
+
+    /// Turning it off also takes her out of a daily look.
+    mutating func setDailyLooks(_ enabled: Bool) {
+        dailyLooksEnabled = enabled
+        if enabled { wardrobeSource = .daily } else if wardrobeSource == .daily { wardrobeSource = .local }
+        if !enabled, outfitID == Outfit.dailyID { outfitID = Outfit.builtInID }
+    }
+
+    /// Whoever had daily looks set up before the switch existed keeps them.
+    mutating func adoptDailyLooks() {
+        if dailyLooksEnabled == nil, outfitID == Outfit.dailyID || !looksURL.isEmpty { dailyLooksEnabled = true }
+    }
 }
 
 @Observable
@@ -267,6 +284,7 @@ final class AppSettings {
         UserDefaults.standard.removeObject(forKey: "looksAPIKeySeed")
         looksAPIKey = seed
         KeychainStore.set(seed, account: "looks")
+        prefs.dailyLooksEnabled = true
         prefs.outfitID = Outfit.dailyID
         save()
     }
@@ -282,8 +300,9 @@ final class AppSettings {
         else { return defaults }
         merged.merge(stored) { _, new in new }
         guard let data = try? JSONSerialization.data(withJSONObject: merged),
-              let prefs = try? JSONDecoder().decode(Preferences.self, from: data)
+              var prefs = try? JSONDecoder().decode(Preferences.self, from: data)
         else { return defaults }
+        prefs.adoptDailyLooks()
         return prefs
     }
 

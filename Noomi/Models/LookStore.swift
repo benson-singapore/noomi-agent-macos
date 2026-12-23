@@ -242,11 +242,13 @@ struct Look: Codable, Identifiable, Equatable {
         return nil
     }
 
-    /// Preset captions say who it is on a "角色：" line, e.g. "半写实绘画风、毛茸茸的柯基幼犬".
+    /// Preset captions say who it is on a "角色：" line, e.g. "半写实绘画风的橙色小狐狸，白色胸口":
+    /// the name is what follows the art style, up to the first detail.
     var roleName: String? {
         guard let line = text.firstMatch(of: /角色[：:]([^\n]+)/),
-              let last = line.1.split(whereSeparator: { "、，,。".contains($0) }).last else { return nil }
-        return String(last).trimmingCharacters(in: .whitespaces)
+              let first = line.1.replacing(/^.*?画风[的、，,]?/, with: "")
+                  .split(whereSeparator: { "，,。".contains($0) }).first else { return nil }
+        return String(first).trimmingCharacters(in: .whitespaces)
     }
 
     var summary: String {

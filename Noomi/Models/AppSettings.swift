@@ -43,9 +43,15 @@ enum TTSKind: String, Codable, CaseIterable, Identifiable {
 
 /// Where the wardrobe's outfits come from.
 enum WardrobeSource: String, Codable, CaseIterable, Identifiable {
-    case local, daily
+    case local, preset, daily
     var id: Self { self }
-    var title: String { self == .local ? "本地上传" : "每日形象（接口）" }
+    var title: String {
+        switch self {
+        case .local: "本地上传"
+        case .preset: "其他形象"
+        case .daily: "每日形象（接口）"
+        }
+    }
 }
 
 enum ClipMode: String, Codable, CaseIterable, Identifiable {
@@ -92,6 +98,8 @@ struct Preferences: Codable {
     var wardrobeFavoritesOnly = false
     /// The wardrobe lists only this group of looks; unset lists all.
     var wardrobeGroup: String?
+    /// The same for the preset looks, which have groups of their own.
+    var presetGroup: String?
     /// How many videos a row of a look's details shows, 3 to 6.
     var clipColumns = 3
     /// The size of a look's details once it has been dragged.

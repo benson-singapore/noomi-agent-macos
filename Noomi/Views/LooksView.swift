@@ -182,14 +182,17 @@ private struct GroupRow: View {
     }
 }
 
-/// "Uploaded | Daily".
+/// "Uploaded | Presets | Daily", the last only when daily looks are switched on.
 struct SourceTabs: View {
     @Binding var source: WardrobeSource
+    var showDaily: Bool
     var glass = false
 
     var body: some View {
-        PillTabs(items: [.init(title: "本地"), .init(title: "每日")],
-                 selection: Binding(get: { source == .local ? 0 : 1 }, set: { source = $0 == 0 ? .local : .daily }), glass: glass)
+        let sources: [WardrobeSource] = showDaily ? [.local, .preset, .daily] : [.local, .preset]
+        let titles: [WardrobeSource: String] = [.local: "本地", .preset: "其他", .daily: "每日"]
+        PillTabs(items: sources.map { .init(title: titles[$0] ?? "") },
+                 selection: Binding(get: { sources.firstIndex(of: source) ?? 0 }, set: { source = sources[$0] }), glass: glass)
     }
 }
 

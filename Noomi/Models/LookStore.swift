@@ -242,16 +242,39 @@ struct Look: Codable, Identifiable, Equatable {
         return nil
     }
 
+    /// Preset captions say who it is on a "角色：" line, e.g. "半写实绘画风、毛茸茸的柯基幼犬".
+    var roleName: String? {
+        guard let line = text.firstMatch(of: /角色[：:]([^\n]+)/),
+              let last = line.1.split(whereSeparator: { "、，,。".contains($0) }).last else { return nil }
+        return String(last).trimmingCharacters(in: .whitespaces)
+    }
+
     var summary: String {
         text.replacing(/#\S+/, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
-/// Loads daily looks from the Telegram gateway and keeps the chosen one on disk.
-/// Nothing is fetched on a schedule: `refresh()` pulls the lot, and a new look takes over from a hand-picked one.
+/// The built-in server of looks that everyone gets. The key ships with the app, so anyone can read
+/// it: it must stay limited to reading this one topic.
+private enum PresetGateway {
+    static let address = "https://tg-api.benson.in.net/api/v1/accounts/2/channels/5854111202/messages?topic_id=643&limit=20"
+    static let apiKey = "tgk_E5PBigelAVJrnmHpe5K-0E7RBMBhiAETzNVuccAZmyw"
+}
+
+/// Loads looks from a Telegram gateway and keeps the chosen one on disk. One store is for the user's
+/// own daily looks, one for the presets; they share the protocol and nothing else.
+/// Nothing is fetched on a schedule: `refresh()` pulls the lot. A new daily look takes over from a
+/// hand-picked one; a preset is only changed by the user.
 @Observable
 final class LookStore {
-    static let tag = "#Noomi穿着"
+    enum Kind { case daily, preset }
+
+    let kind: Kind
+    /// Marks the captions that start a look.
+    var tag: String { kind == .daily ? "#Noomi穿着" : "#形象穿着" }
+    /// What the outfit preference holds while one of these looks is worn.
+    var outfitID: String { kind == .daily ? Outfit.dailyID : Outfit.presetID }
+    private var isEnabled: Bool { kind == .preset || settings.prefs.usesDailyLooks }
     private static let pageSize = 12
 
     private(set) var looks: [Look] = []
@@ -265,7 +288,7 @@ final class LookStore {
     private(set) var pickedAt: Date?
 
     private let settings: AppSettings
-    private let folder = AppPaths.support.appendingPathComponent("looks", isDirectory: true)
+    private let folder: URL
     private var indexURL: URL { folder.appendingPathComponent("index.json") }
     private var activation = 0
     /// Which of a situation's clips plays next time; moves on every time that situation ends.
@@ -282,7 +305,7 @@ final class LookStore {
     /// How many looks keep their videos on disk.
     static let keptLooks = 7
     /// The user's own categories for looks, apart from the favourites.
-    private(set) var groups = ["居家服", "泳装", "办公室", "外套"]
+    private(set) var groups: [String]
     /// The group each look was put in; a look has at most one.
     private(set) var grouping: [Int: String] = [:]
     /// Short names the model made up from the captions.
@@ -302,8 +325,11 @@ final class LookStore {
         var names: [Int: String]?
     }
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, kind: Kind = .daily) {
         self.settings = settings
+        self.kind = kind
+        folder = AppPaths.support.appendingPathComponent(kind == .daily ? "looks" : "presets", isDirectory: true)
+        groups = kind == .daily ? ["居家服", "泳装", "办公室", "外套"] : []
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: indexURL), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             looks = saved.looks.filter { $0.clips != nil }
@@ -338,7 +364,17 @@ final class LookStore {
         }
     }
 
-    func name(_ look: Look) -> String { names[look.id] ?? look.outfitName ?? look.title }
+    func name(_ look: Look) -> String {
+        names[look.id] ?? (kind == .preset ? look.roleName : nil) ?? look.outfitName ?? look.title
+    }
+
+    /// The group the list is narrowed to.
+    var selectedGroup: String? {
+        get { kind == .daily ? settings.prefs.wardrobeGroup : settings.prefs.presetGroup }
+        set {
+            if kind == .daily { settings.prefs.wardrobeGroup = newValue } else { settings.prefs.presetGroup = newValue }
+        }
+    }
 
     func setNames(_ new: [Int: String]) {
         names.merge(new) { _, name in name }
@@ -366,7 +402,7 @@ final class LookStore {
         guard !new.isEmpty, !groups.contains(new), let index = groups.firstIndex(of: old) else { return false }
         groups[index] = new
         grouping = grouping.mapValues { $0 == old ? new : $0 }
-        if settings.prefs.wardrobeGroup == old { settings.prefs.wardrobeGroup = new }
+        if selectedGroup == old { selectedGroup = new }
         save()
         return true
     }
@@ -375,13 +411,15 @@ final class LookStore {
     func removeGroup(_ name: String) {
         groups.removeAll { $0 == name }
         grouping = grouping.filter { $0.value != name }
-        if settings.prefs.wardrobeGroup == name { settings.prefs.wardrobeGroup = nil }
+        if selectedGroup == name { selectedGroup = nil }
         save()
     }
 
     var favoriteCount: Int { looks.filter { favorites.contains($0.id) }.count }
 
-    private var apiKey: String { settings.looksAPIKey.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var apiKey: String {
+        kind == .preset ? PresetGateway.apiKey : settings.looksAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     var isConfigured: Bool { !apiKey.isEmpty && endpoint != nil }
     var active: Look? { looks.first { $0.id == activeID } }
     /// Daily looks are set up and there is something to show.
@@ -485,7 +523,7 @@ final class LookStore {
     /// Rechecks the loaded range. A look that was not there before takes over from a hand-picked one;
     /// otherwise the newest is shown unless one was picked.
     func refresh() async {
-        guard !isLoading else { return }
+        guard isEnabled, !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -528,10 +566,10 @@ final class LookStore {
                 + (skipped > 0 ? "；\(skipped) 条带标签的消息没找到视频，已跳过" : "")
                 + (failed > 0 ? "；\(failed) 套读取失败，再点一次刷新" : "")
             lastRefresh = Date()
-            error = looks.isEmpty ? "这个话题里还没有带 \(Self.tag) 的内容" : nil
-            if let newest = looks.first, newest.id != newestKnown { pickedAt = nil }
+            error = looks.isEmpty ? "这个话题里还没有带 \(tag) 的内容" : nil
+            if kind == .daily, let newest = looks.first, newest.id != newestKnown { pickedAt = nil }
             save()
-            if pickedAt == nil, let newest = looks.first {
+            if pickedAt == nil, kind == .daily || activeID == nil, let newest = looks.first {
                 await activate(newest)
             } else if let active, missingCount(active) > 0, downloadingID == nil {
                 // Clips can be missing after a failed download.
@@ -543,7 +581,7 @@ final class LookStore {
     }
 
     func loadMore() async {
-        guard !isLoading, nextOffset > 0 else { return }
+        guard isEnabled, !isLoading, nextOffset > 0 else { return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -712,7 +750,7 @@ final class LookStore {
     }
 
     private var endpoint: URL? {
-        let address = settings.prefs.looksURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = kind == .preset ? PresetGateway.address : settings.prefs.looksURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
               scheme == "https" || scheme == "http", url.host()?.isEmpty == false else { return nil }
         return url
@@ -744,15 +782,15 @@ final class LookStore {
 
     /// Searches for tagged captions, then reads each one's album for the clips.
     private func fetchLooks(before offset: Int?) async throws -> (looks: [Look], next: Int) {
-        var query = ["q": Self.tag, "limit": String(Self.pageSize)]
+        var query = ["q": tag, "limit": String(Self.pageSize)]
         if let offset { query["offset_id"] = String(offset) }
         let found = try await list(query)
-        var captions = found.messages.filter { $0.text?.contains(Self.tag) == true }
+        var captions = found.messages.filter { $0.text?.contains(tag) == true }
         if offset == nil {
             // The server's search can lag behind new posts, so the newest messages are read directly too.
             if let recent = try? await list(["limit": "60"]) {
                 let have = Set(captions.map(\.id))
-                captions += recent.messages.filter { $0.text?.contains(Self.tag) == true && !have.contains($0.id) }
+                captions += recent.messages.filter { $0.text?.contains(tag) == true && !have.contains($0.id) }
             }
         }
         let tagged = captions.map(\.id).sorted()
@@ -772,7 +810,7 @@ final class LookStore {
                 continue
             }
             guard let caption = nearby.messages.first(where: { $0.id == caption.id }),
-                  caption.text?.contains(Self.tag) == true else { continue }
+                  caption.text?.contains(tag) == true else { continue }
             let end = tagged.first { $0 > caption.id } ?? Int.max
             var videos: [LookVideo] = []
             for message in nearby.messages.sorted(by: { $0.id < $1.id })
@@ -808,7 +846,9 @@ final class LookStore {
     }
 
     private func describe(_ error: Error) -> String {
-        if error.localizedDescription.hasPrefix("HTTP 401") { return "形象接口的 API Key 不对，请检查。" }
+        if error.localizedDescription.hasPrefix("HTTP 401") {
+            return kind == .preset ? "其他形象暂时无法访问，请更新 Noomi 后再试。" : "形象接口的 API Key 不对，请检查。"
+        }
         return "形象加载失败：\(error.localizedDescription)"
     }
 

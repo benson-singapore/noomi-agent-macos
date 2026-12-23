@@ -37,6 +37,7 @@ final class AppModel {
     let chats = ChatStore()
     let avatars = AvatarLibrary()
     let looks: LookStore
+    let presets: LookStore
     let tts: TTSService
     let proactive = Proactive()
     let pomodoro = Pomodoro()
@@ -133,6 +134,7 @@ final class AppModel {
     init() {
         tts = TTSService(settings: settings)
         looks = LookStore(settings: settings)
+        presets = LookStore(settings: settings, kind: .preset)
         proactive.attach(self)
         pomodoro.attach(self)
         call.attach(self)
@@ -214,12 +216,21 @@ final class AppModel {
         }
     }
 
-    /// What the character looks like right now: today's clip for the mood, or a local outfit.
+    /// The store whose look she is wearing; nil while it is a local outfit.
+    var wornLooks: LookStore? {
+        switch settings.prefs.outfitID {
+        case Outfit.dailyID: settings.prefs.usesDailyLooks ? looks : nil
+        case Outfit.presetID: presets
+        default: nil
+        }
+    }
+
+    /// What the character looks like right now: a look's clip for the mood, or a local outfit.
     var avatarMedia: (url: URL?, framing: AvatarView.Framing, headers: [String: String], isVideo: Bool?) {
         let slot = LookSlot(mood: mood)
-        if settings.prefs.outfitID == Outfit.dailyID {
-            let pick = settings.prefs.clipMode == .random ? looks.randomClip() : looks.clip(for: slot)
-            if let pick { return (pick.url, pick.framing, looks.headers(for: pick.url), true) }
+        if let store = wornLooks {
+            let pick = settings.prefs.clipMode == .random ? store.randomClip() : store.clip(for: slot)
+            if let pick { return (pick.url, pick.framing, store.headers(for: pick.url), true) }
         }
         let outfit = avatars.outfit(settings.prefs.outfitID)
         return (avatars.media(for: outfit, slot: slot, speaking: mood == .speaking), outfit.framing, [:], nil)
@@ -750,17 +761,17 @@ final class AppModel {
     private func rotateClips() {
         let slot = LookSlot(mood: mood)
         if slot != lastSlot {
-            looks.advance(lastSlot)
+            wornLooks?.advance(lastSlot)
             avatars.advance(lastSlot)
             lastSlot = slot
             slotSeconds = 0
         } else {
             slotSeconds += 1
             let outfitID = settings.prefs.outfitID
-            let isBuiltIn = outfitID != Outfit.dailyID && avatars.outfit(outfitID).isBuiltIn
+            let isBuiltIn = wornLooks == nil && avatars.outfit(outfitID).isBuiltIn
             // The bundled clips are five seconds long. Leave time for the current clip to finish.
             if slotSeconds >= (isBuiltIn ? 6 : 40) {
-                looks.advance(slot)
+                wornLooks?.advance(slot)
                 avatars.advance(slot)
                 slotSeconds = 0
             }
@@ -768,23 +779,23 @@ final class AppModel {
         randomSeconds += 1
         if randomSeconds >= 12 {
             randomSeconds = 0
-            if settings.prefs.clipMode == .random { looks.rotateRandom() }
+            if settings.prefs.clipMode == .random { wornLooks?.rotateRandom() }
         }
         if settings.prefs.clipMode == .smart { tagClipsIfNeeded() }
     }
 
     /// Asks the model once per look which of its clips suit which situation, going by their names.
     func tagClipsIfNeeded(force: Bool = false) {
-        guard !tagging, let look = looks.active, let clips = look.clips, clips.count > 1,
+        guard !tagging, let store = wornLooks, let look = store.active, let clips = look.clips, clips.count > 1,
               force || (look.tagged != true && Date().timeIntervalSince(lastTagTry) > 600)
         else { return }
         lastTagTry = Date()
-        Task { _ = await retag(look) }
+        Task { _ = await retag(look, in: store) }
     }
 
     /// Has the model give a short name to every look that has none yet, going by its caption.
     func nameLooks() async {
-        guard !naming, Date().timeIntervalSince(lastNamingFailure) > 600 else { return }
+        guard settings.prefs.usesDailyLooks, !naming, Date().timeIntervalSince(lastNamingFailure) > 600 else { return }
         naming = true
         defer { naming = false }
         while true {
@@ -819,14 +830,14 @@ final class AppModel {
     }
 
     /// Has the model sort a look's clips again. False when it did not answer in a usable way.
-    func retag(_ look: Look) async -> Bool {
-        guard let clips = looks.looks.first(where: { $0.id == look.id })?.clips ?? look.clips, clips.count > 1,
+    func retag(_ look: Look, in store: LookStore) async -> Bool {
+        guard let clips = store.looks.first(where: { $0.id == look.id })?.clips ?? look.clips, clips.count > 1,
               let result = await sceneAssignments(names: clips.map(\.name))
         else { return false }
         let covered = LookSlot.covering(clips.indices.map { result[$0] ?? [.idle] })
         var scenes: [Int: [LookSlot]] = [:]
         for (index, clip) in clips.enumerated() { scenes[clip.id] = covered[index] }
-        looks.setScenes(look.id, scenes)
+        store.setScenes(look.id, scenes)
         return true
     }
 

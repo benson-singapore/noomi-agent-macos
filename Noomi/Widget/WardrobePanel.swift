@@ -58,9 +58,10 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
     func open() {
         hideTask?.cancel()
         hideTask = nil
-        state.source = model.settings.prefs.outfitID == Outfit.dailyID ? .daily : .local
-        if state.source == .daily, model.looks.isConfigured, model.looks.looks.isEmpty {
-            Task { await model.looks.refresh() }
+        state.source = switch model.wornLooks?.kind {
+        case .daily: .daily
+        case .preset: .preset
+        case nil: .local
         }
         state.amount = 0
         state.query = ""
@@ -97,7 +98,7 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
         let emptyList = count == 0
         let columns = max(Self.columns, Int((width - 2 * Self.margin + Self.spacing) / (Self.cell + Self.spacing)))
         let rows = min(Self.maxRows, max(1, (count + columns - 1) / columns))
-        let rowHeight = Self.cell + (state.source == .daily ? 36 : 8)
+        let rowHeight = Self.cell + (state.source != .local ? 36 : 8)
         let body = emptyList ? 90 : CGFloat(rows) * rowHeight + CGFloat(rows - 1) * Self.spacing
         return Self.header + body + Self.margin + 6
     }
@@ -105,9 +106,11 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
     /// How many outfits the card lists right now.
     private var listedCount: Int {
         let prefs = model.settings.prefs
-        return state.source == .local
-            ? model.avatars.outfits.count
-            : model.looks.listed(favoritesOnly: prefs.wardrobeFavoritesOnly, group: prefs.wardrobeGroup).count
+        if state.source == .local || (state.source == .daily && !prefs.usesDailyLooks) {
+            return model.avatars.outfits.count
+        }
+        let store = state.source == .preset ? model.presets : model.looks
+        return store.listed(favoritesOnly: prefs.wardrobeFavoritesOnly, group: store.selectedGroup).count
     }
 
     private var origin = NSPoint.zero
@@ -240,12 +243,12 @@ private struct WardrobeRoot: View {
     @State private var failure = ""
     @State private var viewing: Look?
 
-    private var looks: LookStore { model.looks }
-    private var inUse: Bool { model.settings.prefs.outfitID == Outfit.dailyID }
+    private var looks: LookStore { source == .preset ? model.presets : model.looks }
+    private var inUse: Bool { model.settings.prefs.outfitID == looks.outfitID }
     private let radius: CGFloat = 26
     private var favoritesOnly: Bool { model.settings.prefs.wardrobeFavoritesOnly }
     private var shown: [Look] {
-        let listed = looks.listed(favoritesOnly: favoritesOnly, group: model.settings.prefs.wardrobeGroup)
+        let listed = looks.listed(favoritesOnly: favoritesOnly, group: looks.selectedGroup)
         let query = state.query.filter { !$0.isWhitespace }.lowercased()
         return query.isEmpty ? listed : listed.filter { matches(looks.name($0), query) }
     }
@@ -263,14 +266,14 @@ private struct WardrobeRoot: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if source == .daily, let error = looks.error, !shown.isEmpty {
+            if source != .local, let error = looks.error, !shown.isEmpty {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(.red)
                     .lineLimit(2)
                     .padding(.bottom, 4)
             }
-            if source == .local { localGrid } else if shown.isEmpty { empty } else { grid }
+            if source == .local { localGrid } else if shown.isEmpty { empty } else { grid.id(source) }
         }
         .padding(.horizontal, WardrobePanelController.margin)
         .padding(.bottom, WardrobePanelController.margin)
@@ -278,11 +281,14 @@ private struct WardrobeRoot: View {
         .background { WindowDragArea() }
         .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
         .clipShape(.rect(cornerRadius: radius))
+        .task(id: state.visible ? source : .local) {
+            if state.visible, source != .local, looks.isConfigured, looks.looks.isEmpty { await looks.refresh() }
+        }
         .task(id: state.visible ? looks.looks.map(\.id) : []) {
             if state.visible { await model.nameLooks() }
         }
         .sheet(item: $viewing) { look in
-            LookVideos(store: looks, look: look, settings: model.settings, retag: { await model.retag(look) }) { choose(look) }
+            LookVideos(store: looks, look: look, settings: model.settings, retag: { await model.retag(look, in: looks) }) { choose(look) }
         }
         .overlay(alignment: .leading) { ResizeHandle(edge: .left, onResize: resize).frame(width: 8) }
         .overlay(alignment: .trailing) { ResizeHandle(edge: .right, onResize: resize).frame(width: 8) }
@@ -299,20 +305,21 @@ private struct WardrobeRoot: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            SourceTabs(source: Binding(get: { source }, set: { state.source = $0 }), glass: true)
-            if source == .daily {
+            SourceTabs(source: Binding(get: { source }, set: { state.source = $0 }),
+                       showDaily: model.settings.prefs.usesDailyLooks, glass: true)
+            if source != .local {
                 FavoritesTabs(favoritesOnly: Binding(get: { favoritesOnly },
                                                      set: { model.settings.prefs.wardrobeFavoritesOnly = $0 }),
                               count: looks.favoriteCount, glass: true)
-                GroupFilter(store: looks, group: Binding(get: { model.settings.prefs.wardrobeGroup },
-                                                         set: { model.settings.prefs.wardrobeGroup = $0 }), glass: true)
+                GroupFilter(store: looks, group: Binding(get: { looks.selectedGroup },
+                                                         set: { looks.selectedGroup = $0 }), glass: true)
                 searchField
                 if looks.isLoading { ProgressView().controlSize(.small) }
             }
             WindowDragArea()
                 .frame(minWidth: 8)
                 .help("拖动这里可以移动换装窗口")
-            if source == .daily {
+            if source != .local {
                 if source == .daily, let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
                     Button("换回今日") { choose(newest) }
                         .fixedSize()
@@ -363,7 +370,7 @@ private struct WardrobeRoot: View {
     private var empty: some View {
         VStack(spacing: 8) {
             Text(looks.error ?? (!state.query.isEmpty && !looks.looks.isEmpty ? "没有名称匹配的形象。"
-                 : model.settings.prefs.wardrobeGroup != nil && !looks.looks.isEmpty ? "这个分组里还没有形象。点形象下面的“查看动作”可以分组。"
+                 : looks.selectedGroup != nil && !looks.looks.isEmpty ? "这个分组里还没有形象。点形象下面的“查看动作”可以分组。"
                  : favoritesOnly && !looks.looks.isEmpty ? "还没有收藏。点形象右上角的爱心，就会出现在这里。"
                  : looks.isConfigured ? (looks.isLoading ? "正在拉取形象…" : "还没有形象，点右上角刷新。") : "还没有配置形象接口，请到 设置 → 换装 里填写。"))
                 .font(.callout)
@@ -415,11 +422,12 @@ private struct WardrobeRoot: View {
     }
 
     private func choose(_ look: Look) {
-        model.settings.prefs.outfitID = Outfit.dailyID
+        let store = looks
+        model.settings.prefs.outfitID = store.outfitID
         Task {
-            await looks.pick(look)
+            await store.pick(look)
             // Only put the card away if she really changed; otherwise the reason stays visible.
-            if looks.activeID == look.id { close() }
+            if store.activeID == look.id { close() }
         }
     }
 }

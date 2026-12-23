@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// Once daily looks are loading, this tab is their gallery; until then it offers local outfits.
+/// Local outfits and preset looks; with daily looks switched on, their gallery as well.
 struct WardrobeSettings: View {
     let model: AppModel
     @State private var showConnection = false
     @State private var pulled = false
     @State private var viewing: Look?
 
-    private var looks: LookStore { model.looks }
-    private var inUse: Bool { model.settings.prefs.outfitID == Outfit.dailyID }
+    /// The store behind the chosen tab.
+    private var looks: LookStore { source == .preset ? model.presets : model.looks }
+    private var inUse: Bool { model.settings.prefs.outfitID == looks.outfitID }
     private let columns = [GridItem(.adaptive(minimum: 112), spacing: 12)]
 
     var body: some View {
@@ -20,8 +21,9 @@ struct WardrobeSettings: View {
                 sourcePicker
                 if source == .local {
                     LocalWardrobe(model: model)
-                } else if looks.isReady {
-                    gallery
+                } else if source == .preset || looks.isReady {
+                    // A new identity per store, so cards do not keep each other's pictures.
+                    Group { gallery }.id(source)
                 } else {
                     title("每日形象")
                     box { connection }
@@ -41,7 +43,7 @@ struct WardrobeSettings: View {
         .task(id: source) { if source != .local, looks.isConfigured, looks.looks.isEmpty { await looks.refresh() } }
         .task(id: looks.looks.map(\.id)) { await model.nameLooks() }
         .sheet(item: $viewing) { look in
-            LookVideos(store: looks, look: look, settings: model.settings, retag: { await model.retag(look) }) { choose(look) }
+            LookVideos(store: looks, look: look, settings: model.settings, retag: { await model.retag(look, in: looks) }) { choose(look) }
         }
     }
 
@@ -70,7 +72,7 @@ struct WardrobeSettings: View {
         Divider().padding(.vertical, 4)
     }
 
-    /// Uploaded outfits or the gateway's daily looks.
+    /// Uploaded outfits, the presets or the daily looks.
     @ViewBuilder private var sourcePicker: some View {
         @Bindable var settings = model.settings
         Picker("", selection: Binding(get: { source }, set: { settings.prefs.wardrobeSource = $0 })) {
@@ -136,7 +138,7 @@ struct WardrobeSettings: View {
         }
         Text(settings.prefs.clipMode == .smart
              ? "AI 会根据视频文件名，决定思考、工作、开心、撒娇、展示等场景各用哪些视频；一套形象只问一次。"
-             : "不管她在做什么，每隔十几秒随机换一段今天的视频。")
+             : "不管她在做什么，每隔十几秒随机换一段这套形象的视频。")
             .font(.caption)
             .foregroundStyle(.secondary)
     }
@@ -146,7 +148,7 @@ struct WardrobeSettings: View {
         HStack(alignment: .center, spacing: 10) {
             title("形象库")
             FavoritesTabs(favoritesOnly: $settings.prefs.wardrobeFavoritesOnly, count: looks.favoriteCount)
-            GroupFilter(store: looks, group: $settings.prefs.wardrobeGroup)
+            GroupFilter(store: looks, group: Binding(get: { looks.selectedGroup }, set: { looks.selectedGroup = $0 }))
             Text(status)
                 .font(.caption)
                 .foregroundStyle(looks.error == nil ? Color.secondary : .red)
@@ -163,8 +165,12 @@ struct WardrobeSettings: View {
         if inUse { clipOptions }
         box {
             let shown = looks.listed(favoritesOnly: settings.prefs.wardrobeFavoritesOnly,
-                                     group: settings.prefs.wardrobeGroup)
-            if shown.isEmpty, settings.prefs.wardrobeGroup != nil {
+                                     group: looks.selectedGroup)
+            if looks.looks.isEmpty {
+                Text(looks.error ?? (looks.isLoading ? "正在拉取形象…" : "还没有形象，点右上角刷新。"))
+                    .font(.callout).foregroundStyle(looks.error == nil ? Color.secondary : .red)
+                    .frame(maxWidth: .infinity, minHeight: 120)
+            } else if shown.isEmpty, looks.selectedGroup != nil {
                 Text("这个分组里还没有形象。在“全部分组”里点形象下面的“查看视频”，就可以把它分到这里。")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
@@ -213,8 +219,9 @@ struct WardrobeSettings: View {
     }
 
     private func choose(_ look: Look) {
-        model.settings.prefs.outfitID = Outfit.dailyID
-        Task { await looks.pick(look) }
+        let store = looks
+        model.settings.prefs.outfitID = store.outfitID
+        Task { await store.pick(look) }
     }
 
     @ViewBuilder private var connection: some View {

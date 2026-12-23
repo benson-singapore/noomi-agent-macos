@@ -52,7 +52,8 @@ struct LocalWardrobe: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("我的形象").font(.headline).padding(.leading, 10)
-                Text(current == Outfit.dailyID ? "正在使用每日形象，点下面任意一套换成本地形象" : "共 \(library.outfits.count) 套")
+                Text(current == Outfit.dailyID || current == Outfit.presetID
+                     ? "正在使用\(current == Outfit.dailyID ? "每日" : "其他")形象，点下面任意一套换成本地形象" : "共 \(library.outfits.count) 套")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
             }

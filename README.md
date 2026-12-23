@@ -94,6 +94,8 @@ A native macOS AI companion for screenshot chat, spoken replies, voice calls, ba
 
 ## 可选服务
 
+「设置 → 换装 → 其他形象」里是随应用提供的通用形象，不需要配置。
+
 <details>
 <summary><strong>从自己的接口加载每日形象</strong></summary>
 

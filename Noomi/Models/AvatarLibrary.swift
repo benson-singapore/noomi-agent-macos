@@ -37,6 +37,8 @@ struct Outfit: Codable, Identifiable, Equatable {
     ]
     /// Stands for the gateway's daily look, which is not in the local library.
     static let dailyID = "daily"
+    /// The same for a preset look.
+    static let presetID = "preset"
     var id: String
     var name: String
     var idleFile: String?

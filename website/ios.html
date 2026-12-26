@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Noomi for iPhone · 住在 iPhone 里的 AI 小伙伴</title>
+<meta name="description" content="看 Noomi 的 80 秒 iOS 宣传片。和她打电话、换装、记心情，用灵动岛陪你专注，还能在 Apple Watch 上接着聊。iOS 版即将上线。">
+<link rel="icon" href="media/icon.png">
+<link rel="stylesheet" href="style.css">
+<script defer src="site.js"></script>
+</head>
+<body class="ios">
+<header><nav class="wrap">
+<a class="brand" href="#home"><img src="media/icon.png" alt="">Noomi</a>
+<div class="platforms" role="group" aria-label="选择平台">
+<a href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 19h20"/></svg>macOS</a>
+<a href="ios.html" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 5h2m-2 14h2"/></svg>iOS</a>
+</div>
+<a href="#film">功能演示</a><a href="#play">互动体验</a><a href="#setup" class="optional">使用指南</a>
+<a class="pill" href="#get">iOS 版即将上线</a>
+</nav></header>
+<main>
+<section id="home" class="sky">
+<svg class="silk" viewBox="0 0 1440 700" preserveAspectRatio="none" aria-hidden="true">
+<defs><linearGradient id="ice" x2=".9" y2=".35"><stop stop-color="#72baff" stop-opacity=".65"/><stop offset=".48" stop-color="#ebeaff" stop-opacity=".16"/><stop offset="1" stop-color="#fc91a6" stop-opacity=".55"/></linearGradient>
+<linearGradient id="rim" x2="0" y2="1"><stop stop-color="white" stop-opacity=".78"/><stop offset=".33" stop-color="#aebcff" stop-opacity=".2"/><stop offset="1" stop-color="#fff" stop-opacity=".88"/></linearGradient></defs>
+<g stroke="#ffffffa6" stroke-width="2">
+<path fill="url(#ice)" d="M-10 460 C410 296 630 998 1460 226V730H-10Z"/>
+<path fill="url(#rim)" d="M-10 471 C410 307 630 1009 1460 237V730H-10Z"/>
+<path fill="url(#ice)" d="M-10 692 Q310 452 769 596 T1460 437V730H-10Z"/>
+<path fill="url(#rim)" d="M-10 683 C550 960 931 243 1460 549V730H-10Z"/>
+</g></svg>
+<div class="wrap hero">
+<div class="intro">
+<h1 aria-label="Noomi">Noom<span>ı</span></h1>
+<h2>住在 iPhone 里的 AI 小伙伴</h2>
+<p>回家路上，打给她聊聊今天。<br>想安静一会儿，就让她陪你专注 25 分钟。</p>
+<div class="actions"><button class="pill" id="watch"><i></i>观看宣传片 <small>80 秒</small></button><a href="#play">试试互动体验 ↓</a></div>
+</div>
+<div class="orbit">
+<button id="portrait" aria-label="播放或暂停 iPhone 通话演示"><video poster="media/iphone-call.jpg" src="media/iphone-call.mp4" muted loop playsinline></video></button>
+<div class="greeting">今天想聊点什么？</div>
+<button id="listen" aria-label="试听 Noomi 的语音"><span class="wave" aria-hidden="true"><b></b><b></b><b></b><b></b><b></b></span><span id="listenText">听听我的声音</span></button>
+<audio id="voice" src="media/iphone-voice.m4a" preload="none"></audio>
+</div></div>
+</section>
+<section id="film" class="wrap block">
+<h2>从第一句问候，到陪你专注。</h2>
+<p>点选章节，看看 Noomi 在 iPhone 上的一天。画面来自 iPhone 和模拟器实录，Apple Watch 部分为界面演示。</p>
+<div class="cinema">
+<div id="chapters" role="group" aria-label="选择 iOS 宣传片章节"></div>
+<div class="screen">
+<video id="movie" src="media/iphone.mp4" poster="media/iphone-cover.jpg" playsinline controls preload="metadata" aria-label="Noomi iPhone 版 80 秒有声宣传片"></video>
+<p id="caption"></p>
+<div class="under"><button id="full">▶ 从头播放</button><a href="media/iphone.mp4" download="Noomi-iPhone-宣传片.mp4">下载宣传片 ↓</a></div>
+</div>
+</div>
+</section>
+<section id="play"><div class="wrap block">
+<h2>换件衣服，还是聊个新话题？</h2>
+<p>在下面的手机里试试。演示只在网页内运行，使用预录语音，不会打开麦克风或保存记录。</p>
+<div id="choices" role="group" aria-label="选择体验功能"></div>
+<div class="desk">
+<div class="explain"><h3 id="name"></h3><p id="detail"></p><button class="pill" id="action"></button></div>
+<div id="stage"><div id="phone" aria-live="polite"></div></div>
+</div>
+</div></section>
+<section id="setup" class="wrap block">
+<h2>第一次在 iPhone 上见面。</h2>
+<details open><summary>已经在 Mac 上用 Noomi，怎么把配置带过来？</summary>
+<p>在 Mac 版设置中打开「备份与迁移」，选择「手机扫码同步」。在 iPhone 上右滑打开菜单，点左下角的设置，再点顶部的 Noomi，选择「扫描 Mac 上的二维码」。对话、语音、每日形象和人设可以一起导入。二维码包含服务密钥，请勿分享或截屏转发。</p>
+<p>也可以从 Mac 导出加密的 .noomi 配置文件，隔空投送到 iPhone，在「连接」里选「导入 Mac 的配置」，输入导出时的密码。</p></details>
+<details><summary>没有 Mac，可以直接使用吗？</summary><p>可以。在「设置」顶部点 Noomi，进入「连接」里的「LLM 连接」，填入手机能访问的 Hermes 或 OpenAI 兼容服务地址和密钥，点「测试连接」。如果服务在电脑上运行，请使用手机能访问的地址。</p></details>
+<details><summary>怎样切换聊天画面、查找聊天和选择情景？</summary>
+<p>在她身上向上拖，从面对面切到边看边聊，再到纯文字。向下拖就能回来。面对面时左滑切换大屏、圆圈、卡片和特写。右滑可以搜索历史对话，长按能置顶或改名。</p>
+<p>想换个话题，点「情景」。树洞、英文陪练、模拟面试、睡前故事、海龟汤和帮我决定，都会开启一段独立聊天。</p></details>
+<details><summary>怎么和她通话，或把照片给她看？</summary><p>点右上角的电话，按提示允许麦克风和语音识别。说完停一停，她就会回答。想打断她，直接开口或点一下她。通话时点「给她看」可以选一张照片，文字聊天时点输入框旁的加号。图片问答需要支持图片的模型。</p></details>
+<details><summary>能换装、换声音，也让她叫我小名吗？</summary><p>点右上角头像打开她的主页。在「换装」里挑选形象、调整大小和位置，还能设置背景随衣服配色。连接每日形象服务后，在「查看更多」里收藏新造型。到「声音」试听朗读者、选择是否自动朗读，在「性格」里设置称呼、说话语气和偏好。</p></details>
+<details><summary>回忆、心情日记和纪念日有什么不同？</summary><p>长按一句话选「收进回忆」，就能在主页的「回忆」中重温。这里也能查看她记住的事和聊天里的照片。右滑打开「心情日记」，用表情和一句话记录今天。「纪念日」会为生日和周年倒数，开启通知后，当天早上九点会收到提醒。</p>
+<p>你可以在设置中分别关闭「分享心情和纪念日」和「自动同步日程和回忆」，也可以通过「菜单管理」调整入口。</p></details>
+<details><summary>怎样设置提醒，或在灵动岛上查看专注时间？</summary><p>试着说「明早九点提醒我开会」，也可以在主页的「日程」里添加一次性或每日提醒。右滑打开「专注陪伴」，选择 15、25、45 或 60 分钟。开始后，支持实时活动的设备可以在锁屏查看进度，长按灵动岛就能暂停或继续。</p></details>
+<details><summary>片里的朋友圈和日记在哪里？</summary><p>它们是自定义网页。在「设置」的「菜单管理」中添加菜单项，填入自己的网址，就能从侧边菜单打开。也可以把常说的一句话设成快捷入口。</p></details>
+<details><summary>Apple Watch 上能做什么？</summary><p>首次打开时把已配对的 iPhone 放在旁边。抬腕后可以说话，停顿后听她回答。左右滑动换装，手机和手表都会更新。语音识别需要 iPhone 在附近，手机不在身边时可以用键盘或听写。</p></details>
+</section>
+<section class="sky" id="get">
+<img src="media/icon.png" width="90" alt="">
+<h2>Noomi for iPhone</h2>
+<p>适用于 iOS 26 及以上版本，手表端需要 watchOS 11 及以上版本。</p>
+<span class="release">即将上线</span>
+</section>
+</main>
+<footer class="wrap"><strong>Noomi</strong><a href="index.html">探索 macOS 版</a><a href="#home">回到顶部 ↑</a></footer>
+</body></html>

@@ -2,6 +2,9 @@ const $ = id => document.getElementById(id)
 const avatar = document.querySelector('#portrait video')
 const movie = $('movie')
 const voice = $('voice')
+const ios = document.body.classList.contains('ios')
+const greeting = document.querySelector('.greeting')
+const welcome = greeting.textContent
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
 const attempt = media => media.play().catch(() => {})
 if (!reduce) attempt(avatar)
@@ -10,7 +13,8 @@ function updateSound() {
   const playing = !voice.paused
   $('listen').classList.toggle('on', playing)
   $('listenText').textContent = playing ? '暂停语音' : '听听我的声音'
-  document.querySelector('.greeting').textContent = playing ? '周报还没动笔？' : '今天，先做哪件事？'
+  $('listen').setAttribute('aria-label', playing ? '暂停语音' : '试听 Noomi 的语音')
+  greeting.textContent = playing ? (ios ? '喂，我在呢。' : '周报还没动笔？') : welcome
 }
 voice.onplay = updateSound
 voice.onpause = updateSound
@@ -24,7 +28,27 @@ function endDemoCall() {
 }
 voice.addEventListener('play',endDemoCall)
 movie.onplay = () => { voice.pause(); endDemoCall() }
-const chapters = [
+const chapters = ios ? [
+  [0,'遇见 Noomi','住在 iPhone 里的 AI 小伙伴，挥挥手，和你打个招呼。'],
+  [4,'和她聊两句','用文字、语音或照片开始对话。她会边回答，边做出不同的小动作。'],
+  [10,'上滑切换聊天视图','向上拖动，在面对面、边看边聊和纯文字之间切换。点语音条还能重听回复。'],
+  [14,'左滑换个角度','面对面时向左滑，依次切换大屏、圆圈、卡片和特写。'],
+  [18,'历史对话与六种情景','右滑找回旧聊天，或选树洞、英文陪练、模拟面试等情景，单独开始一段对话。'],
+  [22,'每日形象与换装','收藏喜欢的造型并调整顺序。换上新衣服，界面也能跟着变色。'],
+  [26.5,'调整大小和位置','分别调整面对面、聊天时和头像的构图。拖动改变位置，双指缩放。'],
+  [30,'声音与性格','试听不同的声音，选一种说话的语气，再告诉她怎么称呼你。'],
+  [34,'回忆与收藏','长按一句话，把它收进回忆。打开她的主页，重温收藏、照片和她记得的事。'],
+  [38,'日程与提醒','在聊天时说出提醒时间和要做的事，也可以手动添加每天重复的提醒。'],
+  [42,'心情日记与纪念日','选个表情，记下今天。为生日和周年倒数，到了那天再收到她的提醒。'],
+  [46,'专注陪伴','选好时长，写下目标。下拉收起专注页面，计时仍会继续。'],
+  [51,'灵动岛与锁屏','回到主屏幕也能看倒计时，长按灵动岛暂停或继续。锁屏上也能查看进度。'],
+  [55,'朋友圈与日记','在菜单管理里填入常看网页的网址，像片中的朋友圈和日记一样，一点就打开。'],
+  [60,'从 Mac 导入配置','扫描 Mac 上的二维码，或导入加密配置文件，一次配好对话、语音和每日形象。'],
+  [63.5,'Apple Watch','在手表上抬腕说话，左右滑动换装，手机也会跟着换。此段为手表界面演示。'],
+  [67,'语音回复','在「声音」里开启语音回复。发一句文字，也能听她亲口回答。'],
+  [71.5,'实时语音通话','点电话图标就能开口聊。她说话时可以直接打断，还能选张照片给她看。'],
+  [76,'想聊的时候，我就在','Noomi for iPhone 即将上线。']
+] : [
   [4,'桌面聊天','点头像就能开口聊。她思考时会换表情，回答会浮在头像上方。'],
   [8,'语音回复','听她把回复读出来。气泡跟着声音逐句更新，灵动岛也会亮起声波。'],
   [12,'斜杠命令','输入 / 查看可用命令。用 Tab 补全 /focus，再填上分钟数和任务。'],
@@ -41,7 +65,8 @@ function timestamp(time) {
   return [Math.floor(time/60),Math.floor(time%60)].map(n=>String(n).padStart(2,'0')).join(':')
 }
 function playFrom(time) {
-  movie.currentTime = time
+  if (movie.readyState) movie.currentTime = time
+  else movie.onloadedmetadata = () => { movie.currentTime = time; movie.onloadedmetadata = null }
   movie.muted = false
   attempt(movie)
   movie.scrollIntoView({block:'center',behavior:reduce?'instant':'smooth'})
@@ -64,6 +89,13 @@ function syncChapter() {
   if (chapter === index) return
   chapter = index
   active('chapters',index)
+  if (ios) {
+    const list = $('chapters')
+    const item = list.children[index]
+    if (item.offsetTop < list.scrollTop || item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = item.offsetTop - (list.clientHeight - item.offsetHeight) / 2
+    }
+  }
   $('caption').textContent=chapters[index][2]
 }
 movie.ontimeupdate = syncChapter
@@ -227,6 +259,10 @@ function showDemo(i) {
     }
     return
   }
+  startFocusDemo(action,stop)
+}
+function startFocusDemo(action,stop) {
+  let open=false
   let left=60000
   let end
   function tick(){
@@ -259,10 +295,146 @@ function showDemo(i) {
     }
   }
 }
-demos.forEach(([text],i)=>{
+const phoneDemos = [
+  ['聊天视图','上滑，让文字多一点','在手机画面上向上滑，或点下方按钮，从面对面切到边看边聊，再到纯文字。下滑就能回来。'],
+  ['每日换装','试试她的新造型','从收藏中选一套。换上针织衫，看看背景怎么跟着变色。'],
+  ['情景聊天','今晚，聊点不一样的','给她一个角色，看看她怎么开场。每个情景都会开始一段新聊天。'],
+  ['语音通话','听听她接电话','接通后会播放一段录好的问候。点一下可以打断，想再听就重播。'],
+  ['收进回忆','留下喜欢的那句话','在 App 里长按消息就能收藏。到她的主页打开回忆，随时翻看。'],
+  ['专注陪伴','先一起专注一分钟','试试暂停和继续。App 里可选择 15、25、45 或 60 分钟，锁屏也能看到进度。'],
+  ['心情日记','今天感觉怎么样？','选一个表情，记下今天的心情。这里的记录只在本次演示中显示。']
+]
+const scenes = [
+  ['树洞','我在呢，这里只有你和我。今天憋着什么话？'],
+  ['英文陪练',"Hi! How’s your day going? 说错也没关系，我会帮你顺一顺。"],
+  ['模拟面试','请坐。先告诉我你面的是什么岗位，我们就开始。'],
+  ['睡前故事','灯关了吗？躺好，想听个什么样的故事？'],
+  ['海龟汤','准备好动脑了吗？说「开始」，我就端上第一碗汤。'],
+  ['帮我决定','在纠结什么？把选项告诉我，我们一起掰扯清楚。']
+]
+function showPhoneDemo(i) {
+  clearInterval(interval)
+  $('sample')?.pause()
+  active('choices',i)
+  const [label,title,detail] = phoneDemos[i]
+  $('name').textContent=title
+  $('detail').textContent=detail
+  const phone=$('phone'), action=$('action')
+  phone.onpointerdown=phone.onpointerup=phone.onpointercancel=null
+  phone.className=''
+  phone.removeAttribute('style')
+  const draw=(heading,html)=>{
+    phone.innerHTML='<div class="phoneTitle">'+heading+'</div>'+html
+  }
+  function cycle(items,render) {
+    let current=0
+    function select(n) {
+      current=(n+items.length)%items.length
+      render(items[current],current)
+    }
+    action.onclick=()=>select(current+1)
+    select(0)
+    return delta=>select(current+delta)
+  }
+  if(label==='聊天视图') {
+    phone.className='gesture'
+    const change=cycle(['面对面','边看边聊','纯文字'],(name,n)=>{
+      draw(name,'<div class="chatFigure">'+face('',true)+'</div><div class="dialog"><span>今天有点累。</span><span>辛苦啦，先陪你坐一会儿。</span></div>')
+      phone.dataset.view=n
+      action.textContent=['上滑，边看边聊','再上滑，只看文字','回到面对面'][n]
+    })
+    let startY
+    phone.onpointerdown=e=>{startY=e.clientY;phone.setPointerCapture(e.pointerId)}
+    phone.onpointercancel=()=>{startY=undefined}
+    phone.onpointerup=e=>{
+      const distance=startY-e.clientY
+      if(distance>30 && phone.dataset.view!=='2') change(1)
+      if(distance< -30 && phone.dataset.view!=='0') change(-1)
+      startY=undefined
+    }
+    return
+  }
+  if(label==='每日换装') {
+    const outfits=[['奶黄毛衣','yellow','#fff1cb'],['绿色针织衫','green','#dbeee3'],['西装','hello','#e6e8f8']]
+    cycle(outfits,([name,file,tint],n)=>{
+      phone.style.setProperty('--tint',tint)
+      draw('换装','<img class="outfit" src="media/'+file+'.jpg" alt="'+name+'">'+bubble(name))
+      action.textContent='换上'+outfits[(n+1)%outfits.length][0]
+    })
+    return
+  }
+  if(label==='情景聊天') {
+    cycle(scenes,([name,line])=>draw(name,face()+bubble(line)))
+    action.textContent='换个情景'
+    return
+  }
+  if(label==='语音通话') {
+    const hangup=()=>{
+      $('sample')?.pause()
+      draw('语音通话',face('',true)+bubble('Noomi'))
+      action.textContent='模拟接通'
+      action.onclick=connect
+    }
+    function connect() {
+      draw('Noomi',face()+'<button id="interrupt" class="glass">打断回复</button><audio id="sample" src="media/iphone-voice.m4a"></audio>')
+      const sample=$('sample'), interrupt=$('interrupt')
+      action.textContent='挂断'
+      action.onclick=hangup
+      const stop=()=>{sample.pause();interrupt.textContent='重播回复'}
+      function play() {
+        movie.pause()
+        voice.pause()
+        sample.currentTime=0
+        interrupt.textContent='打断回复'
+        sample.play().catch(stop)
+      }
+      sample.onended=stop
+      interrupt.onclick=()=>sample.paused?play():stop()
+      play()
+    }
+    hangup()
+    return
+  }
+  if(label==='收进回忆') {
+    cycle([false,true],saved=>{
+      draw(saved?'回忆':'Noomi',face()+bubble('先做一件小事，剩下的慢慢来。')+(saved?'<b class="kept">♥ 已收藏</b>':''))
+      action.textContent=saved?'取消收藏':'收进回忆'
+    })
+    return
+  }
+  if(label==='专注陪伴') {
+    draw('专注陪伴','<strong id="time">01:00</strong>'+face('active')+'<span id="status">就绪</span>')
+    action.textContent='开始专注'
+    startFocusDemo(action,'暂停')
+    return
+  }
+  const moods=[['😣','很糟'],['😔','低落'],['😌','平静'],['🙂','不错'],['🥰','超好']]
+  draw('心情日记','<div class="moods"></div><div class="glass" id="entry"></div>')
+  function pick(n) {
+    phone.querySelectorAll('.moods button').forEach((el,j)=>el.setAttribute('aria-pressed',String(j===n)))
+    $('entry').textContent='今天感觉'+moods[n][1]
+    action.textContent='记下来'
+    action.onclick=()=>{
+      $('entry').textContent=new Date().toLocaleDateString('zh-CN',{month:'long',day:'numeric'})+'　'+moods[n].join(' ')
+      action.textContent='重新选择'
+      action.onclick=()=>pick(n)
+    }
+  }
+  moods.forEach(([emoji,name],n)=>{
+    const button=document.createElement('button')
+    button.textContent=emoji
+    button.setAttribute('aria-label',name)
+    button.onclick=()=>pick(n)
+    phone.querySelector('.moods').append(button)
+  })
+  pick(2)
+}
+const selectDemo=ios?showPhoneDemo:showDemo
+const choices=ios?phoneDemos:demos
+choices.forEach(([text],i)=>{
   const button=document.createElement('button')
   button.textContent=text
-  button.onclick=()=>showDemo(i)
+  button.onclick=()=>selectDemo(i)
   $('choices').append(button)
 })
-showDemo(0)
+selectDemo(0)

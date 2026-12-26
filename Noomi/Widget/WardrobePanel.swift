@@ -417,6 +417,10 @@ private struct WardrobeRoot: View {
                 Color.clear.frame(height: 1)
                     .id(looks.nextOffset)
                     .onAppear { Task { await looks.loadMore() } }
+                    // Appearing while a refresh is still busy asks for nothing, so ask again once it is done.
+                    .onChange(of: looks.isLoading) { _, loading in
+                        if !loading, looks.error == nil { Task { await looks.loadMore() } }
+                    }
             }
         }
     }

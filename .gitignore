@@ -2,3 +2,5 @@
 .DS_Store
 gw.log
 pid
+# 音效原始素材只留在本机；转码后的成品在 Noomi/Resources/Sounds
+/docs/audio/

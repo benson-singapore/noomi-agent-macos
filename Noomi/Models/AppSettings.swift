@@ -195,6 +195,10 @@ struct Preferences: Codable {
     var builtinURLs: [String: String] = [:]
     /// The model may use the app's commands, and is told what is playing.
     var aiActions = true
+    /// She remembers things about the user across conversations. Optional so that older backups still import.
+    var memoryEnabled: Bool?
+    /// How much of a conversation is sent along. Optional so that older backups still import.
+    var contextBudget: ContextBudget?
 
     var autoSpeak = true
     var ttsKind = TTSKind.system
@@ -218,6 +222,16 @@ struct Preferences: Codable {
     var cardPosition: CardPlacement {
         get { cardPlacement ?? .pointer }
         set { cardPlacement = newValue }
+    }
+
+    var usesMemory: Bool {
+        get { memoryEnabled ?? true }
+        set { memoryEnabled = newValue }
+    }
+
+    var contextSize: ContextBudget {
+        get { contextBudget ?? .standard }
+        set { contextBudget = newValue }
     }
 
     var usesCallSounds: Bool {

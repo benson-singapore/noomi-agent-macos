@@ -29,6 +29,11 @@ final class WindowManager {
         (windows["settings"]?.contentViewController as? SettingsTabs)?.selectedTabViewItemIndex = SettingsTabs.tasks
     }
 
+    func showMemory() {
+        showSettings()
+        (windows["settings"]?.contentViewController as? SettingsTabs)?.selectedTabViewItemIndex = SettingsTabs.memory
+    }
+
     func showMedia(_ items: [MediaItem], at index: Int) {
         viewer.show(items, at: index)
     }

@@ -76,6 +76,7 @@ final class WidgetController: NSObject {
         model.openHistory = { [windows] in windows.showHistory() }
         model.openSettings = { [windows] in windows.showSettings() }
         model.openTasks = { [windows] in windows.showTasks() }
+        model.openMemory = { [windows] in windows.showMemory() }
         model.openWardrobe = { [weak self] in self?.wardrobe.open() }
         web.anchor = { [weak self] in (self?.lastBody ?? .zero, self?.lastScreen ?? .zero) }
         buildPanels()

@@ -16,6 +16,8 @@ struct SettingsBundle: Codable {
     var chats: [ChatSession]?
     /// Missing in backups from before there were reminders.
     var tasks: [ScheduledTask]?
+    /// Missing in backups from before anything was remembered.
+    var memories: [Memory]?
 }
 
 enum BackupError: LocalizedError {
@@ -87,9 +89,9 @@ enum SettingsBackup {
 }
 
 extension AppSettings {
-    func makeBundle(chats: [ChatSession]?, tasks: [ScheduledTask]) -> SettingsBundle {
+    func makeBundle(chats: [ChatSession]?, tasks: [ScheduledTask], memories: [Memory]) -> SettingsBundle {
         SettingsBundle(prefs: prefs, llmAPIKey: llmAPIKey, ttsAPIKey: ttsAPIKey, looksAPIKey: looksAPIKey,
-                       webPanels: webPanels, chats: chats, tasks: tasks)
+                       webPanels: webPanels, chats: chats, tasks: tasks, memories: memories)
     }
 
     /// Takes over everything in a bundle.

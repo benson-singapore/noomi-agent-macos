@@ -126,7 +126,7 @@ struct LookSettings: View {
                         .foregroundStyle(backupFailed ? Color.red : Color.secondary)
                         .textSelection(.enabled)
                 }
-                Text("导出包括所有设置、各种地址和密钥（AI、语音、形象接口）以及网页面板，用密码加密保存成一个 .noomi 文件。在另一台电脑上装好 Noomi，导入并输入同样的密码，就都自动填好了。请妥善保管这个文件和密码。")
+                Text("导出包括所有设置、各种地址和密钥（AI、语音、形象接口）、网页面板、定时提醒和记忆，用密码加密保存成一个 .noomi 文件。在另一台电脑上装好 Noomi，导入并输入同样的密码，就都自动填好了。请妥善保管这个文件和密码。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -147,7 +147,7 @@ struct LookSettings: View {
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             let bundle = settings.makeBundle(chats: backupChats ? model.chats.exportable : nil,
-                                             tasks: model.scheduler.open)
+                                             tasks: model.scheduler.open, memories: model.memory.entries)
             try SettingsBackup.seal(bundle, password: backupPassword).write(to: url, options: .atomic)
             report("已导出到 \(url.lastPathComponent)。")
         } catch {
@@ -173,6 +173,7 @@ struct LookSettings: View {
             model.settings.apply(bundle)
             if let chats = bundle.chats { model.chats.merge(chats) }
             if let tasks = bundle.tasks { model.scheduler.merge(tasks) }
+            if let memories = bundle.memories { model.memory.merge(memories) }
             Task { await model.looks.refresh() }
             report(model.settings.prefs.usesDailyLooks ? "已导入。形象库正在按新地址刷新。" : "已导入。")
         } catch {

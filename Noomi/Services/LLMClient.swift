@@ -96,10 +96,9 @@ struct LLMClient {
                                        model: agent == .claude ? claudeModel : codexModel, into: continuation)
         }
         // Pictures go along only with the newest question; earlier ones are in the server's session.
-        let recent = Array(messages.suffix(40))
-        var wire: [[String: Any]] = recent.enumerated().map { offset, message in
+        var wire: [[String: Any]] = messages.enumerated().map { offset, message in
             let pictures = (message.media ?? []).filter { $0.kind == .image }
-            if message.role == .user, offset == recent.count - 1, !pictures.isEmpty {
+            if message.role == .user, offset == messages.count - 1, !pictures.isEmpty {
                 var content: [[String: Any]] = [["type": "text", "text": message.text.isEmpty ? "请看这张图片。" : message.text]]
                 for picture in pictures {
                     if let url = Attachments.dataURL(picture) {
@@ -159,7 +158,7 @@ struct LLMClient {
 
     /// The command keeps no session of its own, so the conversation goes along as text.
     private static func transcript(_ messages: [ChatMessage]) -> String {
-        let lines = messages.suffix(20).map { message in
+        let lines = messages.map { message in
             var text = message.text
             if !(message.media ?? []).isEmpty, message.role == .user { text += "（附了图片，这种接入方式看不到）" }
             if let note = message.note { text += "（\(note)）" }

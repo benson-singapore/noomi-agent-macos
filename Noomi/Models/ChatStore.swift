@@ -19,6 +19,9 @@ struct ChatSession: Codable, Identifiable, Equatable {
     var createdAt = Date()
     var updatedAt = Date()
     var messages: [ChatMessage] = []
+    /// The older part in brief, and the last message it covers; see `ContextCompressor`.
+    var summary: String?
+    var summarizedThrough: UUID?
 
     var remoteID: String { "noomi-" + id.uuidString.lowercased() }
 }
@@ -74,6 +77,16 @@ final class ChatStore {
         }
         sessions.insert(sessions.remove(at: index), at: 0)
         save()
+    }
+
+    /// False when the conversation has been deleted in the meantime.
+    func setSummary(_ summary: String, through messageID: UUID, of sessionID: UUID) -> Bool {
+        guard let index = sessions.firstIndex(where: { $0.id == sessionID }),
+              sessions[index].messages.contains(where: { $0.id == messageID }) else { return false }
+        sessions[index].summary = summary
+        sessions[index].summarizedThrough = messageID
+        save()
+        return true
     }
 
     func add(_ session: ChatSession) {

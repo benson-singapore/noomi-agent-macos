@@ -35,6 +35,7 @@ private struct Turn {
 final class AppModel {
     let settings = AppSettings()
     let chats = ChatStore()
+    let memory = MemoryStore()
     let avatars = AvatarLibrary()
     let looks: LookStore
     let presets: LookStore
@@ -53,6 +54,11 @@ final class AppModel {
     private var generatingID: UUID?
     /// Reminders typed after /task that the model is still putting into shape, by turn.
     private var planning: [UUID: Task<Void, Never>] = [:]
+    /// Conversations whose older part is being condensed, and how often in a row that has failed.
+    @ObservationIgnored private var compressing: Set<UUID> = []
+    @ObservationIgnored private var compressionFailures = 0
+    @ObservationIgnored private var isTidyingMemory = false
+    @ObservationIgnored private var tidyingFailures = 0
     var inputOpen = false {
         didSet {
             // Being called on after a long nap starts with a stretch.
@@ -70,6 +76,7 @@ final class AppModel {
     @ObservationIgnored var openWardrobe: (() -> Void)?
     @ObservationIgnored var openSettings: (() -> Void)?
     @ObservationIgnored var openTasks: (() -> Void)?
+    @ObservationIgnored var openMemory: (() -> Void)?
     /// Pictures waiting to go out with the next message.
     private(set) var attachments: [MediaItem] = []
     /// The conversation is showing above the input.
@@ -323,7 +330,8 @@ final class AppModel {
               let asked = session.messages.firstIndex(where: { $0.id == turn.questionID })
         else { return }
         // Later questions already in the log are not part of this request.
-        let messages = Array(session.messages[...asked])
+        let messages = ContextCompressor.window(Array(session.messages[...asked]), of: session,
+                                                budget: settings.prefs.contextSize)
         let autoSpeak = speaksReplies
         let withSounds = autoSpeak && settings.prefs.usesCallSounds && !SoundLibrary.forCalls.isEmpty
         var soundsLeft = withSounds ? SoundLibrary.limit : 0
@@ -341,6 +349,16 @@ final class AppModel {
         var splitter = SentenceSplitter()
         do {
             var persona = settings.prefs.persona
+            let usesMemory = settings.prefs.usesMemory
+            if usesMemory {
+                let question = session.messages[asked].text
+                persona += "\n\n" + MemorySkill.instructions(memory.recall(for: question))
+                if let found = MemoryRecall.excerpts(for: question, in: chats.sessions, current: sessionID,
+                                                     skipping: memory.forgotten) {
+                    persona += "\n\n" + MemoryRecall.context(found)
+                }
+            }
+            if let summary = session.summary { persona += "\n\n" + ContextCompressor.context(summary) }
             if let facts = pomodoro.contextForModel(), Self.asksAboutFocus(messages.last?.text ?? "") || pomodoro.isShowing {
                 persona += "\n\n" + facts
             }
@@ -382,7 +400,13 @@ final class AppModel {
             if answer.isEmpty { throw ServiceError(message: "模型没有返回内容") }
             if autoSpeak, let rest = splitter.flush() { speak(rest) }
             let parsed = MediaParser.parse(answer, final: true)
-            let (actions, notes) = settings.prefs.aiActions ? perform(AIActions.extract(answer)) : ([], [])
+            let requests = AIActions.extract(answer)
+            var (actions, notes) = settings.prefs.aiActions ? perform(requests) : ([], [])
+            if usesMemory {
+                let learned = remember(requests, from: session.messages[asked])
+                actions += learned.buttons
+                notes += learned.notes
+            }
             // A reply that was only a marker still gets a word, so the bubble is not empty.
             let text = parsed.text.isEmpty && (!actions.isEmpty || parsed.items.isEmpty) ? "好～" : parsed.text
             chats.append(ChatMessage(role: .assistant, text: text, media: parsed.items.isEmpty ? nil : parsed.items,
@@ -394,6 +418,8 @@ final class AppModel {
                 mediaBadgeAge = 0
             }
             cheerPending = true
+            compressIfNeeded(sessionID)
+            tidyMemoryIfNeeded()
         } catch {
             if Task.isCancelled { return }
             if !answer.isEmpty {
@@ -404,6 +430,86 @@ final class AppModel {
             }
             complete(id, with: Bubble(text: describe(error), isError: true))
             show(.confused)
+        }
+    }
+
+    /// Updates what is remembered with the markers in a reply, and says so under it.
+    private func remember(_ requests: [AIAction], from question: ChatMessage) -> (buttons: [BubbleAction], notes: [String]) {
+        let changes = memory.apply(requests.filter { $0.command.lowercased() == AIActions.memoryCommand }.map(\.args),
+                                   from: question)
+        guard !changes.isEmpty else { return ([], []) }
+        var labels: [String] = [], notes: [String] = []
+        for change in changes {
+            switch change {
+            case .added(let entry), .updated(let entry):
+                labels.append("🧠 已记住：\(entry.text.prefix(12))")
+                notes.append("记住了「\(entry.text)」")
+            case .deleted(let entry):
+                labels.append("🧠 已忘掉：\(entry.text.prefix(12))")
+                notes.append("忘掉了一条记忆")
+            case .full:
+                labels.append("⚠️ 没记住：记忆已满")
+                notes.append("有一件事没有记住，因为记忆已满")
+            }
+        }
+        let label = labels.count == 1 ? labels[0] : "🧠 更新了 \(labels.count) 条记忆"
+        return ([BubbleAction(label: label, commandID: AIActions.memoryCommand, args: "")], notes)
+    }
+
+    private func compressionJob(for sessionID: UUID) -> ContextCompressor.Job? {
+        guard let session = chats.sessions.first(where: { $0.id == sessionID }) else { return nil }
+        return ContextCompressor.job(for: session, budget: settings.prefs.contextSize,
+                                     open: Set(turns.filter { !$0.done }.compactMap(\.questionID)))
+    }
+
+    /// Condenses the older part of a long conversation in the background. Until that is done, or if it
+    /// fails, questions go out with the summary there was before.
+    private func compressIfNeeded(_ sessionID: UUID) {
+        guard compressionFailures < 3, !compressing.contains(sessionID),
+              compressionJob(for: sessionID) != nil else { return }
+        compressing.insert(sessionID)
+        Task {
+            defer { compressing.remove(sessionID) }
+            while let job = compressionJob(for: sessionID) {
+                let extra = settings.prefs.usesMemory ? MemorySkill.catchUp(memory.entries) : nil
+                do {
+                    // A session of its own each time: Hermes keeps what it is sent, and would mix them up.
+                    let reply = try await ask(ContextCompressor.request(job, extra: extra), persona: "",
+                                              sessionID: "noomi-compress-" + UUID().uuidString.lowercased(), timeout: 120)
+                    let summary = try ContextCompressor.parse(reply)
+                    compressionFailures = 0
+                    guard chats.setSummary(summary, through: job.through, of: sessionID) else { return }
+                    if extra != nil, settings.prefs.usesMemory {
+                        memory.catchUp(AIActions.extract(reply).filter { $0.command.lowercased() == AIActions.memoryCommand }
+                            .map(\.args), from: job.messages)
+                        tidyMemoryIfNeeded()
+                    }
+                } catch {
+                    compressionFailures += 1
+                    return
+                }
+            }
+        }
+    }
+
+    /// Has the model merge what is remembered once it is nearly full. Should that fail, the store makes
+    /// room by itself when it has to.
+    private func tidyMemoryIfNeeded() {
+        guard settings.prefs.usesMemory, !isTidyingMemory, tidyingFailures < 3 else { return }
+        memory.dropExpired()
+        guard memory.needsTidying else { return }
+        isTidyingMemory = true
+        let seen = memory.entries
+        Task {
+            defer { isTidyingMemory = false }
+            do {
+                let reply = try await ask(MemorySkill.tidying(seen), persona: "",
+                                          sessionID: "noomi-memory-" + UUID().uuidString.lowercased(), timeout: 120)
+                try memory.tidy(reply, seen: seen)
+                tidyingFailures = 0
+            } catch {
+                tidyingFailures += 1
+            }
         }
     }
 
@@ -590,6 +696,7 @@ final class AppModel {
         case "history": openHistory?()
         case "settings": openSettings?()
         case "task": openTasks?()
+        case "memory": openMemory?()
         default:
             if command.id.hasPrefix(SlashCommands.sitePrefix),
                let id = UUID(uuidString: String(command.id.dropFirst(SlashCommands.sitePrefix.count))) {
@@ -607,7 +714,8 @@ final class AppModel {
         let allowed = AIActions.allowed(clock: pomodoro, sites: settings.webPanels)
         let reminders = actions.filter { $0.command.lowercased() == AIActions.taskCommand }
         var (done, notes) = setReminders(reminders)
-        for action in actions.filter({ $0.command.lowercased() != AIActions.taskCommand }).prefix(2) {
+        let others = actions.filter { ![AIActions.taskCommand, AIActions.memoryCommand].contains($0.command.lowercased()) }
+        for action in others.prefix(2) {
             guard let command = allowed.first(where: { $0.matches(exactly: action.command) }) else { continue }
             _ = run(command, args: action.args)
             done.append(BubbleAction(label: "\(command.icon) /\(command.name)" + (action.args.isEmpty ? "" : " \(action.args)"),
@@ -698,6 +806,10 @@ final class AppModel {
         // Setting the same reminder twice helps nobody; the button shows the list instead.
         if action.commandID == AIActions.taskCommand {
             openTasks?()
+            return
+        }
+        if action.commandID == AIActions.memoryCommand {
+            openMemory?()
             return
         }
         guard let command = AIActions.allowed(clock: pomodoro, sites: settings.webPanels).first(where: { $0.id == action.commandID })
@@ -1077,7 +1189,10 @@ final class AppModel {
 
         if turns.count == 1, turns[0].done, idle, !inputOpen {
             bubbleAge += 1
-            if bubbleAge >= settings.prefs.bubbleSeconds { turns = [] }
+            // Having remembered something is only worth a glance; other buttons are there to be used.
+            let actions = turns[0].bubble.actions
+            let isGlance = !actions.isEmpty && actions.allSatisfy { $0.commandID == AIActions.memoryCommand }
+            if bubbleAge >= (isGlance ? min(4, settings.prefs.bubbleSeconds) : settings.prefs.bubbleSeconds) { turns = [] }
         }
 
         pomodoro.tick()

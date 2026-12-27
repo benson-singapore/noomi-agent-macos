@@ -6,6 +6,7 @@ final class SettingsTabs: NSTabViewController {
     static let size = NSSize(width: 680, height: 560)
     static let wardrobe = 2
     static let tasks = 7
+    static let memory = 8
     private static let aboutTitle = "关于"
     private let updates = ReleaseUpdates()
     private var updateCheck: Task<Void, Never>?
@@ -23,6 +24,7 @@ final class SettingsTabs: NSTabViewController {
         add("主动聊天", "bubble.left.and.text.bubble.right", ProactiveSettings(model: model))
         add("番茄钟", "timer", PomodoroSettings(model: model))
         add("定时任务", "alarm", ScheduleSettings(model: model))
+        add("记忆", "brain.head.profile", MemorySettings(model: model))
         add(Self.aboutTitle, "info.circle", AboutSettings(updates: updates, checkForUpdates: { [weak self] in
             self?.checkForUpdates()
         }))

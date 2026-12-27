@@ -84,16 +84,27 @@ private struct ReplyCaption: View {
     var body: some View {
         ZStack(alignment: below ? .topLeading : .bottomLeading) {
             Color.clear.frame(width: width, height: 0)
-            if expanded || bubble.approval != nil || bubble.isError || !bubble.actions.isEmpty {
+            if expanded || bubble.approval != nil || bubble.isError {
                 BubbleView(model: model, bubble: bubble, scale: scale) { expanded = false }
                     .frame(maxWidth: width, alignment: .leading)
                     .centred(at: centre, within: width)
             } else {
                 running
+                if !bubble.actions.isEmpty {
+                    // Clear of the running line, which goes on underneath.
+                    ActionButtons(model: model, actions: bubble.actions)
+                        .onHover { model.isHoveringBubble = $0 }
+                        .onDisappear { model.isHoveringBubble = false }
+                        .padding(below ? .top : .bottom, 38 * scale)
+                        .centred(at: centre, within: width)
+                        .transition(.opacity)
+                        .zIndex(1)
+                }
             }
         }
         .animation(.spring(response: 0.32, dampingFraction: 0.66),
                    value: bubble.toolLine ?? line?.id ?? "waiting")
+        .animation(.easeOut(duration: 0.25), value: bubble.actions)
         .task {
             while !Task.isCancelled {
                 advance()
@@ -335,6 +346,25 @@ private struct OverdueCard: View {
     }
 }
 
+/// What the model did in the app; see `BubbleAction`.
+private struct ActionButtons: View {
+    let model: AppModel
+    let actions: [BubbleAction]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(actions) { action in
+                Button(action.label) { model.repeatAction(action) }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+                    .lineLimit(1)
+                    .help(action.commandID == AIActions.taskCommand ? "查看定时任务"
+                        : action.commandID == AIActions.memoryCommand ? "查看记忆" : "再来一次")
+            }
+        }
+    }
+}
+
 /// The whole reply, with actions and Hermes approval prompts.
 private struct BubbleView: View {
     let model: AppModel
@@ -371,14 +401,7 @@ private struct BubbleView: View {
                     .lineLimit(1)
             }
             if !bubble.actions.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(bubble.actions) { action in
-                        Button(action.label) { model.repeatAction(action) }
-                            .buttonStyle(.glass)
-                            .controlSize(.small)
-                            .help(action.commandID == AIActions.taskCommand ? "查看定时任务" : "再来一次")
-                    }
-                }
+                ActionButtons(model: model, actions: bubble.actions)
             }
             if !bubble.isStreaming, let error = model.tts.lastError {
                 Text("🔇 \(error)")
@@ -424,7 +447,7 @@ private struct BubbleView: View {
                     model.tts.isSpeaking ? model.tts.stop() : model.tts.speak(bubble.text)
                 }
             }
-            if !bubble.isError, bubble.approval == nil, bubble.actions.isEmpty {
+            if !bubble.isError, bubble.approval == nil {
                 button("chevron.down", "收起", action: collapse)
             }
             button("xmark", "关闭") { model.dismissBubble() }

@@ -10,6 +10,8 @@ struct SpokenSentence {
 struct SentenceSplitter {
     private var buffer = ""
     private var inCodeBlock = false
+    /// Until something has been handed out, a comma is enough, so that her voice starts sooner.
+    private var started = false
     /// Asked for, but its sentence has not come yet.
     private var sound: String?
     /// Stands in for a sound marker, which the parser below would remove along with its place.
@@ -33,7 +35,7 @@ struct SentenceSplitter {
     }
 
     mutating func flush() -> SpokenSentence? {
-        defer { buffer = ""; inCodeBlock = false; sound = nil }
+        defer { buffer = ""; inCodeBlock = false; sound = nil; started = false }
         return clean(MediaParser.parse(buffer, final: true, trim: false, hideUnfinished: true).text)
     }
 
@@ -50,6 +52,9 @@ struct SentenceSplitter {
             // A period only ends a sentence before whitespace, so "3.14" stays whole.
             if character == ".", next < buffer.endIndex, buffer[next].isWhitespace { return next }
             if length > 80, "，,、".contains(character) { return next }
+            // Not with a sound, which would end along with this short piece.
+            if !started, length >= 8, "，,".contains(character), sound == nil,
+               !buffer[..<index].contains("\u{E000}") { return next }
             index = next
         }
         return nil
@@ -78,7 +83,7 @@ struct SentenceSplitter {
         text.unicodeScalars.removeAll { $0.properties.isEmojiPresentation || $0.value == 0xFE0F }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
-        defer { sound = nil }
+        defer { sound = nil; started = true }
         return SpokenSentence(text: text, sound: sound)
     }
 }

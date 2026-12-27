@@ -187,16 +187,12 @@ final class TTSService: NSObject {
         engine.stop()
     }
 
-    /// Plays the sentence's sound by itself for a moment, then lowers it. Called once the voice is ready.
-    private func leadIn() async {
+    /// Starts the sentence's sound. Called once the voice is ready, so that it is not heard long before it.
+    private func startSound() {
         guard let sound = nextSound else { return }
         nextSound = nil
         soundTag = activeTag
-        let wait = sounds.start(sound, volume: settings.prefs.callSoundVolume)
-        try? await Task.sleep(for: .seconds(wait))
-        // Cut off meanwhile; another sound may be playing by now.
-        if Task.isCancelled { return }
-        sounds.settle()
+        sounds.start(sound, volume: settings.prefs.callSoundVolume)
     }
 
     /// The server's own streaming address beside the OpenAI-compatible one; nil when it is not worth trying.
@@ -253,8 +249,7 @@ final class TTSService: NSObject {
                 liveFrames += AVAudioFramePosition(buffer.frameLength)
                 node.scheduleBuffer(buffer, completionHandler: nil)
                 if !node.isPlaying, Double(liveFrames) / liveRate >= Self.cushion {
-                    await leadIn()
-                    if Task.isCancelled { return true }
+                    startSound()
                     begin(text)
                 }
             }
@@ -266,8 +261,7 @@ final class TTSService: NSObject {
         liveComplete = true
         // Shorter than the cushion, so it has not started yet.
         if !node.isPlaying {
-            await leadIn()
-            if Task.isCancelled { return true }
+            startSound()
             begin(text)
         }
         // A moment of silence behind the last piece tells when everything before it has been heard.
@@ -307,8 +301,7 @@ final class TTSService: NSObject {
     }
 
     private func speakWithSystem(_ text: String) async {
-        await leadIn()
-        if Task.isCancelled { return }
+        startSound()
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(identifier: settings.prefs.systemVoice)
             ?? AVSpeechSynthesisVoice(language: "zh-CN")
@@ -379,8 +372,7 @@ final class TTSService: NSObject {
                 player.enableRate = true
                 player.rate = Float(settings.prefs.speechRate)
             }
-            await leadIn()
-            if Task.isCancelled { return }
+            startSound()
             self.player = player
             speakingText = text
             isSpeaking = true

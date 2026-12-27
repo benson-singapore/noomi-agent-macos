@@ -64,7 +64,7 @@ struct ProactiveSettings: View {
 
             Section {
                 Button("现在就让她来找我") {
-                    model.proactive.trigger(NudgeKind.allCases.randomElement()!)
+                    model.proactive.trigger(NudgeKind.visits.randomElement()!)
                 }
                 .disabled(model.proactive.current != nil || model.proactive.writing)
             }

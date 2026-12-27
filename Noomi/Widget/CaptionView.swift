@@ -31,6 +31,10 @@ struct CaptionOverlay: View {
                     .id(model.replyID)
                     .transition(.scale(scale: 0.5, anchor: layout.below ? .top : .bottom)
                         .combined(with: .opacity))
+            } else if !model.scheduler.overdue.isEmpty {
+                OverdueCard(scheduler: model.scheduler, scale: scale)
+                    .transition(.scale(scale: 0.5, anchor: layout.below ? .top : .bottom)
+                        .combined(with: .opacity))
             }
         }
         .padding(Self.padding)
@@ -285,6 +289,52 @@ enum CaptionText {
     }
 }
 
+/// Reminders that came due while Noomi was not running: do they still matter?
+private struct OverdueCard: View {
+    let scheduler: Scheduler
+    let scale: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if scheduler.overdue.count > 3 {
+                ScrollView { list }
+                    .scrollIndicators(.never)
+                    .frame(height: 240)
+            } else {
+                list
+            }
+            if scheduler.overdue.count > 1 {
+                Button("全部忽略") { scheduler.ignoreAll() }
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(scheduler.overdue) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("⏰「\(item.title)」原定\(ScheduledTask.short(item.due))，已经超时了，现在还需要执行吗？")
+                        .font(.system(size: 13 * scale))
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Button("现在执行") { scheduler.run(item.id) }
+                            .buttonStyle(.glassProminent)
+                        Button("忽略") { scheduler.ignore(item.id) }
+                            .buttonStyle(.glass)
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// The whole reply, with actions and Hermes approval prompts.
 private struct BubbleView: View {
     let model: AppModel
@@ -326,7 +376,7 @@ private struct BubbleView: View {
                         Button(action.label) { model.repeatAction(action) }
                             .buttonStyle(.glass)
                             .controlSize(.small)
-                            .help("再来一次")
+                            .help(action.commandID == AIActions.taskCommand ? "查看定时任务" : "再来一次")
                     }
                 }
             }

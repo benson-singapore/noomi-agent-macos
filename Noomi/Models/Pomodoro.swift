@@ -435,6 +435,10 @@ enum PomodoroIntent {
     static func parse(_ raw: String, active: Bool, paused: Bool, awaiting: Bool) -> PomodoroCommand? {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !text.isEmpty, text.count <= 60 else { return nil }
+        // "明天十点提醒我…" is a reminder, not a clock; "休息 10 分钟，到点叫我" still is one.
+        if has(text, ["定时任务", "定时提醒"]) { return nil }
+        if let cue = ["提醒", "叫我"].compactMap({ text.range(of: $0)?.lowerBound }).min(),
+           !has(text, ["番茄", "专注", "pomodoro", "计时"]), !text[..<cue].contains("休息") { return nil }
         let about = refersToClock(text)
         let short = text.count <= 8
         let minutes = Self.minutes(in: text)

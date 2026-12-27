@@ -46,6 +46,9 @@ struct NowPlaying: Equatable {
 }
 
 enum AIActions {
+    /// Sets a reminder; what follows it is JSON, see `ScheduleSkill`.
+    static let taskCommand = "task"
+
     /// The commands the model may use. Anything that changes settings or opens an arbitrary address
     /// is left out: a reply can come from a server the user does not control.
     private static let clock: [(id: String, hint: String)] = [
@@ -112,13 +115,14 @@ enum AIActions {
     // MARK: Reading the markers
 
     private static let tag = try! NSRegularExpression(
-        pattern: #"[ \t]*\[\[\s*noomi\s*[:：]\s*([^\]\n]*?)\s*\]\]"#, options: [.caseInsensitive])
+        // The JSON of a reminder may hold a list, whose bracket does not end the marker.
+        pattern: #"[ \t]*\[\[\s*noomi\s*[:：]\s*(task\s*\{[^}\n]*\}|[^\]\n]*?)\s*\]\]"#, options: [.caseInsensitive])
     /// A sound to be heard with the sentence behind it, as `[[sfx: fried_egg]]`.
     static let sound = try! NSRegularExpression(
         pattern: #"[ \t]*\[\[\s*sfx\s*[:：]\s*([^\]\n]*?)\s*\]\]"#, options: [.caseInsensitive])
     /// The start of a marker that is still being written; it must not show or be read out.
     static let unfinished = try! NSRegularExpression(
-        pattern: #"\[\[?(?:n(?:o(?:o(?:m(?:i[^\]\n]*)?)?)?)?|s(?:f(?:x[^\]\n]*)?)?)?\]?$"#, options: [.caseInsensitive])
+        pattern: #"\[\[?(?:\s*noomi\s*[:：]\s*task\s*\{[^}\n]*\}?\s*|n(?:o(?:o(?:m(?:i[^\]\n]*)?)?)?)?|s(?:f(?:x[^\]\n]*)?)?)?\]?$"#, options: [.caseInsensitive])
 
     static func strip(_ text: String) -> String {
         guard text.contains("[[") else { return text }
@@ -132,6 +136,10 @@ enum AIActions {
         let ns = text as NSString
         return tag.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { match in
             let body = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
+            // The space before the JSON of a reminder is easily forgotten.
+            if body.lowercased().hasPrefix(taskCommand), let brace = body.firstIndex(of: "{") {
+                return AIAction(command: taskCommand, args: String(body[brace...]))
+            }
             guard let space = body.firstIndex(where: { $0.isWhitespace }) else {
                 return body.isEmpty ? nil : AIAction(command: clean(body), args: "")
             }

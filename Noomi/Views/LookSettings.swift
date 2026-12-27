@@ -141,7 +141,8 @@ struct LookSettings: View {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            let bundle = settings.makeBundle(chats: backupChats ? model.chats.exportable : nil)
+            let bundle = settings.makeBundle(chats: backupChats ? model.chats.exportable : nil,
+                                             tasks: model.scheduler.open)
             try SettingsBackup.seal(bundle, password: backupPassword).write(to: url, options: .atomic)
             report("已导出到 \(url.lastPathComponent)。")
         } catch {
@@ -166,6 +167,7 @@ struct LookSettings: View {
             guard alert.runModal() == .alertFirstButtonReturn else { return }
             model.settings.apply(bundle)
             if let chats = bundle.chats { model.chats.merge(chats) }
+            if let tasks = bundle.tasks { model.scheduler.merge(tasks) }
             Task { await model.looks.refresh() }
             report(model.settings.prefs.usesDailyLooks ? "已导入。形象库正在按新地址刷新。" : "已导入。")
         } catch {

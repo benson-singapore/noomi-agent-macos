@@ -41,6 +41,7 @@ final class AppModel {
     let tts: TTSService
     let proactive = Proactive()
     let pomodoro = Pomodoro()
+    let scheduler = Scheduler()
     let call = VoiceCall()
     /// The last time the user talked to her, poked her or opened the input.
     private(set) var lastInteraction = Date()
@@ -50,6 +51,8 @@ final class AppModel {
     /// Turns not yet sent to the model. Requests go one at a time so each sees the previous answer.
     private var waiting: [UUID] = []
     private var generatingID: UUID?
+    /// Reminders typed after /task that the model is still putting into shape, by turn.
+    private var planning: [UUID: Task<Void, Never>] = [:]
     var inputOpen = false {
         didSet {
             // Being called on after a long nap starts with a stretch.
@@ -66,6 +69,7 @@ final class AppModel {
     @ObservationIgnored var openHistory: (() -> Void)?
     @ObservationIgnored var openWardrobe: (() -> Void)?
     @ObservationIgnored var openSettings: (() -> Void)?
+    @ObservationIgnored var openTasks: (() -> Void)?
     /// Pictures waiting to go out with the next message.
     private(set) var attachments: [MediaItem] = []
     /// The conversation is showing above the input.
@@ -139,6 +143,7 @@ final class AppModel {
         presets = LookStore(settings: settings, kind: .preset)
         proactive.attach(self)
         pomodoro.attach(self)
+        scheduler.attach(self)
         call.attach(self)
         // The caption moves on the moment the next reply becomes audible.
         tts.onStart = { [weak self] tag in
@@ -161,13 +166,13 @@ final class AppModel {
     var bubble: Bubble? { shown?.bubble }
     /// Changes whenever the bubble starts over, so the caption does too.
     var replyID: UUID { shown?.id ?? noReply }
-    var isGenerating: Bool { generatingID != nil || !waiting.isEmpty }
+    var isGenerating: Bool { generatingID != nil || !waiting.isEmpty || !planning.isEmpty }
     /// Replies lined up behind the one on screen.
     var queuedCount: Int { max(0, turns.count - 1) }
 
     /// The reply being written right now, for the history window.
     var streamingReply: (questionID: UUID?, text: String, media: [MediaItem])? {
-        turns.first { $0.id == generatingID }.map { ($0.questionID, $0.bubble.text, $0.bubble.media) }
+        turns.first { $0.id == generatingID || planning[$0.id] != nil }.map { ($0.questionID, $0.bubble.text, $0.bubble.media) }
     }
 
     /// Pictures and clips she has sent and that have not been looked at yet; shown as an icon on her.
@@ -341,6 +346,7 @@ final class AppModel {
             }
             if settings.prefs.aiActions {
                 persona += "\n\n" + AIActions.instructions(clock: pomodoro, sites: settings.webPanels)
+                persona += "\n\n" + ScheduleSkill.instructions()
                 if let playing = await nowPlaying?(), let context = AIActions.context(playing) {
                     persona += "\n\n" + context
                 }
@@ -376,11 +382,11 @@ final class AppModel {
             if answer.isEmpty { throw ServiceError(message: "模型没有返回内容") }
             if autoSpeak, let rest = splitter.flush() { speak(rest) }
             let parsed = MediaParser.parse(answer, final: true)
-            let actions = settings.prefs.aiActions ? perform(AIActions.extract(answer)) : []
+            let (actions, notes) = settings.prefs.aiActions ? perform(AIActions.extract(answer)) : ([], [])
             // A reply that was only a marker still gets a word, so the bubble is not empty.
             let text = parsed.text.isEmpty && (!actions.isEmpty || parsed.items.isEmpty) ? "好～" : parsed.text
             chats.append(ChatMessage(role: .assistant, text: text, media: parsed.items.isEmpty ? nil : parsed.items,
-                                     note: actions.isEmpty ? nil : "你已在应用里执行：" + actions.map(\.label).joined(separator: "、")),
+                                     note: notes.isEmpty ? nil : "你已在应用里执行：" + notes.joined(separator: "、")),
                          to: sessionID, after: turn.questionID)
             complete(id, with: Bubble(text: text, actions: actions, media: parsed.items))
             if !parsed.items.isEmpty {
@@ -436,6 +442,8 @@ final class AppModel {
         tts.stop()
         worker?.cancel()
         worker = nil
+        planning.values.forEach { $0.cancel() }
+        planning = [:]
         if let id = generatingID, let turn = turns.first(where: { $0.id == id }),
            let sessionID = turn.sessionID, !turn.bubble.text.isEmpty {
             chats.append(ChatMessage(role: .assistant, text: turn.bubble.text,
@@ -550,6 +558,10 @@ final class AppModel {
             localExchange(question: shown, answer: "可以用这些命令：\n" + lines.joined(separator: "\n"), speak: false)
             return true
         }
+        if command.id == "task", !args.isEmpty {
+            plan(args, question: shown)
+            return true
+        }
         if command.id.hasPrefix(SlashCommands.sitePrefix),
            UUID(uuidString: String(command.id.dropFirst(SlashCommands.sitePrefix.count))) == nil { return false }
         if let answer = run(command, args: args) { localExchange(question: shown, answer: answer) }
@@ -577,6 +589,7 @@ final class AppModel {
         case "wardrobe": openWardrobe?()
         case "history": openHistory?()
         case "settings": openSettings?()
+        case "task": openTasks?()
         default:
             if command.id.hasPrefix(SlashCommands.sitePrefix),
                let id = UUID(uuidString: String(command.id.dropFirst(SlashCommands.sitePrefix.count))) {
@@ -589,21 +602,104 @@ final class AppModel {
     // MARK: What the model asks for
 
     /// Carries out the commands the model wrote into its reply, as far as it is allowed to.
-    private func perform(_ actions: [AIAction]) -> [BubbleAction] {
+    /// Returns the buttons for the bubble, and what the model should remember having done.
+    private func perform(_ actions: [AIAction]) -> (buttons: [BubbleAction], notes: [String]) {
         let allowed = AIActions.allowed(clock: pomodoro, sites: settings.webPanels)
-        var done: [BubbleAction] = []
-        for action in actions.prefix(2) {
+        let reminders = actions.filter { $0.command.lowercased() == AIActions.taskCommand }
+        var (done, notes) = setReminders(reminders)
+        for action in actions.filter({ $0.command.lowercased() != AIActions.taskCommand }).prefix(2) {
             guard let command = allowed.first(where: { $0.matches(exactly: action.command) }) else { continue }
             _ = run(command, args: action.args)
             done.append(BubbleAction(label: "\(command.icon) /\(command.name)" + (action.args.isEmpty ? "" : " \(action.args)"),
                                      commandID: command.id, args: action.args))
+            notes.append(done[done.count - 1].label)
         }
-        return done
+        return (done, notes)
+    }
+
+    private func setReminders(_ actions: [AIAction]) -> (buttons: [BubbleAction], notes: [String]) {
+        var set: [ScheduledTask] = []
+        var failures: [BubbleAction] = []
+        var notes: [String] = []
+        for action in actions.prefix(ScheduleSkill.limit) {
+            do {
+                let task = try ScheduledTask.parse(action.args)
+                try scheduler.put(task)
+                set.append(task)
+                notes.append(note(for: task))
+            } catch {
+                // She has already said yes, so the bubble has to say that it did not work.
+                failures.append(BubbleAction(label: "⚠️ 没设上：\(error.localizedDescription)",
+                                             commandID: AIActions.taskCommand, args: ""))
+                notes.append("有一个提醒没有设成，原因：\(error.localizedDescription)")
+            }
+        }
+        // More than two do not fit side by side.
+        let buttons = set.count > 2
+            ? [BubbleAction(label: "⏰ 已设好 \(set.count) 个提醒", commandID: AIActions.taskCommand, args: "")]
+            : set.map(button)
+        return (buttons + failures.prefix(1), notes)
+    }
+
+    private func button(for task: ScheduledTask) -> BubbleAction {
+        BubbleAction(label: "⏰ \(task.schedule) \(task.title.prefix(10))", commandID: AIActions.taskCommand, args: "")
+    }
+
+    private func note(for task: ScheduledTask) -> String {
+        "已设好提醒「\(task.title)」，\(task.schedule)，下次 \(ScheduledTask.full(task.next))"
+    }
+
+    /// `/task`: the model turns the words into a reminder, and the app says what it has stored.
+    private func plan(_ request: String, question: String) {
+        if turns.allSatisfy(\.done), !tts.isBusy, !isCaptionRunning {
+            turns = []
+            tts.clearError()
+        }
+        let sessionID = chats.currentID
+        let asked = ChatMessage(role: .user, text: question)
+        chats.append(asked, to: sessionID)
+        let turn = Turn(sessionID: sessionID, questionID: asked.id, bubble: Bubble(isStreaming: true))
+        turns.append(turn)
+        planning[turn.id] = Task {
+            var answer: String, note: String?
+            var buttons: [BubbleAction] = []
+            do {
+                let reply = try await ask(ScheduleSkill.request(request), persona: "", sessionID: "noomi-tools", timeout: 45)
+                if Task.isCancelled { return }
+                let task = try ScheduledTask.parse(reply)
+                try scheduler.put(task)
+                answer = "好，\(task.promise)"
+                note = "你已在应用里执行：" + self.note(for: task)
+                buttons = [button(for: task)]
+            } catch {
+                if Task.isCancelled { return }
+                planning[turn.id] = nil
+                let missing = (error as? TaskError).map { $0 == .needsTime || $0 == .needsTitle } ?? false
+                // The words come back, so that they need not be typed again; a question is simply answered.
+                if !missing, draft.isEmpty { draft = question }
+                guard error is TaskError else {
+                    let text = error is CancellationError ? "模型没有及时回应，提醒还没设上，再试一次吧。" : describe(error)
+                    complete(turn.id, with: Bubble(text: text, isError: true))
+                    show(.confused)
+                    return
+                }
+                answer = error.localizedDescription
+            }
+            planning[turn.id] = nil
+            chats.append(ChatMessage(role: .assistant, text: answer, note: note), to: sessionID, after: asked.id)
+            complete(turn.id, with: Bubble(text: answer, actions: buttons))
+            if speaksReplies { tts.enqueue(answer, tag: turn.id) }
+        }
     }
 
     /// The button under a reply: do the same thing once more.
     func repeatAction(_ action: BubbleAction) {
         touch()
+        // Setting the same reminder twice helps nobody; the button shows the list instead.
+        if action.commandID == AIActions.taskCommand {
+            openTasks?()
+            return
+        }
         guard let command = AIActions.allowed(clock: pomodoro, sites: settings.webPanels).first(where: { $0.id == action.commandID })
         else { return }
         if let answer = run(command, args: action.args) { say(answer) }
@@ -746,28 +842,28 @@ final class AppModel {
     func oneShot(_ prompt: String, timeout: Double = 20, plain: Bool = false) async -> String? {
         // Lines she makes up on her own would quietly use up the subscription.
         if settings.prefs.llmKind.localAgent != nil { return nil }
+        return try? await ask(prompt, persona: plain ? "" : settings.prefs.persona,
+                              sessionID: plain ? "noomi-tools" : "noomi-nudge", timeout: timeout)
+    }
+
+    /// The question itself, with any kind of model. Taking too long throws a `CancellationError`.
+    private func ask(_ prompt: String, persona: String, sessionID: String, timeout: Double) async throws -> String {
         let client = client
-        let persona = plain ? "" : settings.prefs.persona
-        let work = Task { () -> String? in
+        let work = Task { () throws -> String in
             var out = ""
-            do {
-                for try await event in client.stream(messages: [ChatMessage(role: .user, text: prompt)],
-                                                     persona: persona,
-                                                     sessionID: plain ? "noomi-tools" : "noomi-nudge") {
-                    if case .text(let chunk) = event { out += chunk }
-                }
-            } catch {
-                return nil
+            for try await event in client.stream(messages: [ChatMessage(role: .user, text: prompt)],
+                                                 persona: persona, sessionID: sessionID) {
+                if case .text(let chunk) = event { out += chunk }
             }
-            return Task.isCancelled ? nil : out
+            try Task.checkCancellation()
+            return out
         }
         let timer = Task {
             try? await Task.sleep(for: .seconds(timeout))
             work.cancel()
         }
-        let result = await work.value
-        timer.cancel()
-        return result
+        defer { timer.cancel() }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
     }
 
     // MARK: Clips
@@ -985,6 +1081,7 @@ final class AppModel {
         }
 
         pomodoro.tick()
+        scheduler.tick()
         proactive.tick()
     }
 

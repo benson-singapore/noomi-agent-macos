@@ -74,6 +74,7 @@ final class WidgetController: NSObject {
         model.nowPlaying = { [weak self] in await self?.web.nowPlaying() ?? [] }
         model.openHistory = { [windows] in windows.showHistory() }
         model.openSettings = { [windows] in windows.showSettings() }
+        model.openTasks = { [windows] in windows.showTasks() }
         model.openWardrobe = { [weak self] in self?.wardrobe.open() }
         web.anchor = { [weak self] in (self?.lastBody ?? .zero, self?.lastScreen ?? .zero) }
         buildPanels()
@@ -357,7 +358,9 @@ final class WidgetController: NSObject {
             // With the conversation open the words are in it; only what needs attention stays above her head.
             let bubble = model.bubble
             let inChat = model.inputOpen && model.chatExpanded && bubble?.approval == nil && bubble?.isError != true
-            setVisible(captionPanel, bubble != nil && !inChat)
+            // Overdue reminders are asked about as soon as there is nothing else to show.
+            setVisible(captionPanel, bubble != nil ? !inChat : !model.scheduler.overdue.isEmpty)
+            _ = model.hiddenByUser
             syncExpansion()
             _ = prefs.scale
             _ = model.inputStyle

@@ -3,8 +3,9 @@ import SwiftUI
 
 /// The native preferences layout: tabs sit in the title bar, above a single surface.
 final class SettingsTabs: NSTabViewController {
-    static let size = NSSize(width: 620, height: 560)
+    static let size = NSSize(width: 680, height: 560)
     static let wardrobe = 2
+    static let tasks = 7
     private static let aboutTitle = "关于"
     private let updates = ReleaseUpdates()
     private var updateCheck: Task<Void, Never>?
@@ -21,6 +22,7 @@ final class SettingsTabs: NSTabViewController {
         add("网页面板", "macwindow", WebPanelSettings(model: model))
         add("主动聊天", "bubble.left.and.text.bubble.right", ProactiveSettings(model: model))
         add("番茄钟", "timer", PomodoroSettings(model: model))
+        add("定时任务", "alarm", ScheduleSettings(model: model))
         add(Self.aboutTitle, "info.circle", AboutSettings(updates: updates, checkForUpdates: { [weak self] in
             self?.checkForUpdates()
         }))

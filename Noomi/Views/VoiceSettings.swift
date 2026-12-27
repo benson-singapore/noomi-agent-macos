@@ -5,6 +5,7 @@ struct VoiceSettings: View {
     let model: AppModel
     @State private var catalogue: [SpeechVoice] = []
     @State private var catalogueStatus = ""
+    @State private var confirmingAge = false
 
     private let voices = AVSpeechSynthesisVoice.speechVoices()
         .filter { $0.language.hasPrefix("zh") || $0.language.hasPrefix("en") }
@@ -64,15 +65,27 @@ struct VoiceSettings: View {
                     Slider(value: $settings.prefs.callSoundVolume, in: 0.2...2, step: 0.2) {
                         Text("音效音量 \(settings.prefs.callSoundVolume, specifier: "%.1f")×")
                     }
+                    // Turning it on only asks; the answer does the switching.
+                    Toggle("包含成人音效", isOn: Binding {
+                        settings.prefs.usesAdultSounds
+                    } set: { on in
+                        if on { confirmingAge = true } else { settings.prefs.usesAdultSounds = false }
+                    })
+                    .alert("确认已年满 18 周岁", isPresented: $confirmingAge) {
+                        Button("我已年满 18 周岁，开启") { settings.prefs.usesAdultSounds = true }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("成人音效包含喘息、呻吟等露骨声音，仅限年满 18 周岁的用户使用。开启后，聊天朗读和语音通话中都可能出现，外放时请留意周围环境。")
+                    }
                     Button("试听混音") {
                         model.tts.stop()
-                        model.tts.enqueue("锅里正煎着两个溏心蛋呢，你听。", sound: SoundLibrary.forCall("fried_egg"))
+                        model.tts.enqueue("锅里正煎着两个溏心蛋呢，你听。", sound: Task { SoundLibrary.sound("fried_egg") })
                     }
                 }
             } header: {
                 Text("音效")
             } footer: {
-                Text("回复被朗读时（含语音通话），由 AI 按她正在做的事挑选音效，垫在说话声下面。")
+                Text("回复被朗读时（含语音通话），由 AI 判断场景是否合适，再从对应分类里挑选音效，垫在说话声下面。每次放音效会多一次很短的模型请求。")
             }
             Section {
                 HStack {

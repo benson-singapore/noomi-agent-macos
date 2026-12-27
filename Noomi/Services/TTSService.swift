@@ -32,7 +32,8 @@ final class TTSService: NSObject {
     private struct Sentence {
         let text: String
         let tag: UUID?
-        let sound: SoundEffect?
+        /// Still being picked, perhaps.
+        let sound: Task<SoundEffect?, Never>?
         var audio: Audio
     }
 
@@ -55,7 +56,10 @@ final class TTSService: NSObject {
     /// Sounds that go with what she says.
     private let sounds = SoundPlayer()
     /// Waits for the voice to be ready, so that it is not heard long before it.
-    private var nextSound: SoundEffect?
+    private var nextSound: Task<SoundEffect?, Never>?
+    /// Starts the sentence's sound once it has been picked.
+    private var soundStart: Task<Void, Never>?
+    private var soundKind: SoundEffect.Kind?
     /// The reply the playing sound belongs to.
     private var soundTag: UUID?
 
@@ -95,7 +99,7 @@ final class TTSService: NSObject {
     }
 
     /// Adds to the end of the line; audio is fetched right away, even while something else plays.
-    func enqueue(_ text: String, tag: UUID? = nil, sound: SoundEffect? = nil) {
+    func enqueue(_ text: String, tag: UUID? = nil, sound: Task<SoundEffect?, Never>? = nil) {
         if worker == nil { lastError = nil }
         let audio: Audio = if settings.prefs.ttsKind == .system {
             .system
@@ -125,6 +129,7 @@ final class TTSService: NSObject {
         worker?.cancel()
         worker = nil
         queue.forEach { sentence in
+            sentence.sound?.cancel()
             switch sentence.audio {
             case .system: break
             case .file(let task): task.cancel()
@@ -134,7 +139,9 @@ final class TTSService: NSObject {
         queue = []
         lastStream = nil
         activeTag = nil
+        nextSound?.cancel()
         nextSound = nil
+        soundStart?.cancel()
         sounds.stop()
         player?.stop()
         player = nil
@@ -173,8 +180,11 @@ final class TTSService: NSObject {
             }
             if Task.isCancelled { return }
             nextSound = nil
+            // Picked too late to go with its sentence.
+            soundStart?.cancel()
             // What she was doing ends with the sentence about it.
-            if sentence.sound?.kind == .action { sounds.finish() }
+            if soundKind == .action { sounds.finish() }
+            soundKind = nil
             // Nothing is being said while the next one is fetched.
             speakingText = nil
             activeTag = nil
@@ -188,11 +198,19 @@ final class TTSService: NSObject {
     }
 
     /// Starts the sentence's sound. Called once the voice is ready, so that it is not heard long before it.
+    /// One that is still being picked joins in as soon as it is known; the voice does not wait.
     private func startSound() {
-        guard let sound = nextSound else { return }
+        guard let choice = nextSound else { return }
         nextSound = nil
-        soundTag = activeTag
-        sounds.start(sound, volume: settings.prefs.callSoundVolume)
+        let tag = activeTag
+        soundStart = Task {
+            guard let sound = await choice.value, !Task.isCancelled else { return }
+            // An action near the end of its sentence would only be a blip.
+            guard sound.kind == .ambience || progress() < 0.6 else { return }
+            soundTag = tag
+            soundKind = sound.kind
+            sounds.start(sound, volume: settings.prefs.callSoundVolume)
+        }
     }
 
     /// The server's own streaming address beside the OpenAI-compatible one; nil when it is not worth trying.

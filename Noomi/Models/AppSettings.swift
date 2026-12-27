@@ -210,6 +210,8 @@ struct Preferences: Codable {
     /// Optional so that older backups still import.
     var callSounds: Bool?
     var soundVolume: Double?
+    /// Adult sounds may be picked too. Off until the user has confirmed being 18 or older.
+    var adultSounds: Bool?
     var openAITTSURL = "http://127.0.0.1:61610/v1"
     var openAITTSModel = "tts-1"
     var openAITTSVoice = "zh_female_wenroutaozi_uranus_bigtts"
@@ -237,6 +239,11 @@ struct Preferences: Codable {
     var usesCallSounds: Bool {
         get { callSounds ?? true }
         set { callSounds = newValue }
+    }
+
+    var usesAdultSounds: Bool {
+        get { adultSounds ?? false }
+        set { adultSounds = newValue }
     }
 
     var callSoundVolume: Double {

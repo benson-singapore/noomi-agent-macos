@@ -22,6 +22,8 @@ struct SentenceSplitter {
         if buffer.contains("[[") {
             buffer = AIActions.sound.stringByReplacingMatches(
                 in: buffer, range: NSRange(buffer.startIndex..., in: buffer), withTemplate: "\u{E000}$1\u{E001}")
+            // "No sound" is no mark at all, or it would hold back the early first piece.
+            buffer = buffer.replacingOccurrences(of: "\u{E000}none\u{E001}", with: "", options: .caseInsensitive)
         }
         // Paths and pictures are shown, never read out.
         buffer = MediaParser.parse(buffer, final: false, trim: false, hideUnfinished: false).text

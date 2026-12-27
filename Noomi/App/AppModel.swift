@@ -323,6 +323,23 @@ final class AppModel {
         ["番茄", "专注", "学习", "效率", "计时", "最近", "这几天", "这周", "今天", "进度", "努力", "工作了", "复习"].contains { text.contains($0) }
     }
 
+    /// Sounds heard in the last five minutes.
+    private var recentSounds: Set<String> {
+        Set(soundsUsed.filter { Date().timeIntervalSince($0.value) < 300 }.keys)
+    }
+
+    /// Shows the model the one shelf it asked for. Nil when nothing there fits, or it takes too long.
+    private func pickSound(_ wish: SoundLibrary.Wish, for sentence: String) async -> SoundEffect? {
+        var found = wish.shelf.sounds.first { $0.name == wish.words }
+        if found == nil {
+            let question = SoundLibrary.question(wish, sentence: sentence, recent: recentSounds)
+            guard let reply = try? await ask(question, persona: "", sessionID: "noomi-tools", timeout: 8) else { return nil }
+            found = SoundLibrary.answer(reply, to: wish)
+        }
+        if let found { soundsUsed[found.id] = Date() }
+        return found
+    }
+
     private func generate() async {
         guard let id = generatingID, let turn = turns.first(where: { $0.id == id }),
               let sessionID = turn.sessionID,
@@ -333,14 +350,15 @@ final class AppModel {
         let messages = ContextCompressor.window(Array(session.messages[...asked]), of: session,
                                                 budget: settings.prefs.contextSize)
         let autoSpeak = speaksReplies
-        let withSounds = autoSpeak && settings.prefs.usesCallSounds && !SoundLibrary.forCalls.isEmpty
-        var soundsLeft = withSounds ? SoundLibrary.limit : 0
+        let shelves = autoSpeak && settings.prefs.usesCallSounds
+            ? SoundLibrary.shelves(adult: settings.prefs.usesAdultSounds) : []
+        var soundsLeft = SoundLibrary.limit
         func speak(_ sentence: SpokenSentence) {
-            var sound: SoundEffect?
-            if soundsLeft > 0, let found = sentence.sound.flatMap({ SoundLibrary.forCall($0) }) {
-                sound = found
+            var sound: Task<SoundEffect?, Never>?
+            if soundsLeft > 0, let wish = sentence.sound.flatMap({ SoundLibrary.wish($0, in: shelves) }) {
                 soundsLeft -= 1
-                soundsUsed[found.id] = Date()
+                // Picked while the voice is being made, so nothing waits for it.
+                sound = Task { await pickSound(wish, for: sentence.text) }
             }
             tts.enqueue(sentence.text, tag: id, sound: sound)
         }
@@ -369,9 +387,9 @@ final class AppModel {
                     persona += "\n\n" + context
                 }
             }
-            if withSounds {
-                let recent = SoundLibrary.forCalls.filter { Date().timeIntervalSince(soundsUsed[$0.id] ?? .distantPast) < 300 }
-                persona += "\n\n" + SoundLibrary.instructions(recent: recent)
+            if !shelves.isEmpty {
+                let recent = SoundLibrary.all.filter { recentSounds.contains($0.id) }
+                persona += "\n\n" + SoundLibrary.instructions(shelves, recent: recent)
             }
             for try await event in client.stream(messages: messages, persona: persona,
                                                  sessionID: session.remoteID) {

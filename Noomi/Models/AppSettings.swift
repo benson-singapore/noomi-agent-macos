@@ -60,6 +60,19 @@ enum ClipMode: String, Codable, CaseIterable, Identifiable {
     var title: String { self == .smart ? "按场景（AI 匹配）" : "随机播放" }
 }
 
+/// Where the shortcut's card comes up.
+enum CardPlacement: String, Codable, CaseIterable, Identifiable {
+    case pointer, last, center
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .pointer: "跟随鼠标"
+        case .last: "上次打开的位置"
+        case .center: "屏幕正中"
+        }
+    }
+}
+
 struct Preferences: Codable {
     var name = "Noomi"
     var style = WidgetStyle.circle
@@ -88,6 +101,8 @@ struct Preferences: Codable {
     var hotKeyCode = 49
     var hotKeyModifiers = 4096
     var hotKeyLabel = "⌃Space"
+    /// Optional so that older backups still import.
+    var cardPlacement: CardPlacement?
     /// Sizes of the shortcut's card, remembered after dragging its edges.
     var richWidth = 300.0
     /// Follows `richWidth` until the open conversation has been resized once.
@@ -199,6 +214,11 @@ struct Preferences: Codable {
 
     var outfitID = Outfit.builtInID
     var looksURL = ""
+
+    var cardPosition: CardPlacement {
+        get { cardPlacement ?? .pointer }
+        set { cardPlacement = newValue }
+    }
 
     var usesCallSounds: Bool {
         get { callSounds ?? true }

@@ -26,6 +26,7 @@ final class WidgetController: NSObject {
     private var lastBody = NSRect.zero
     private var lastScreen = NSRect.zero
     private var panelExpanded = false
+    private static let cardAnchorKey = "cardAnchor"
     /// Bottom centre of the card opened by the shortcut.
     private var richAnchor = NSPoint.zero
     private var settingFrame = false
@@ -209,11 +210,11 @@ final class WidgetController: NSObject {
         chatPanel.setFrame(NSRect(x: x, y: y, width: size.width, height: size.height), display: true)
     }
 
-    /// The card sits where the pointer was when the shortcut was pressed, and stays wherever it is dragged.
+    /// The card sits where it was placed when the shortcut was pressed, and stays wherever it is dragged.
     private func positionRich(scale: CGFloat) {
         let padding = ChatOverlay.padding
         let width = (panelExpanded ? expandedCardWidth : cardWidth) + 2 * padding
-        let screen = (NSScreen.screens.first { $0.frame.contains(richAnchor) } ?? NSScreen.main)?.visibleFrame ?? .zero
+        let screen = (screen(ofCardAt: richAnchor) ?? NSScreen.main)?.visibleFrame ?? .zero
         let pictures: CGFloat = model.attachments.isEmpty ? 0 : ChatOverlay.attachmentRow
         let menu = ChatOverlay.slashHeight(rows: model.slashRows)
         let wanted = (panelExpanded ? expandedCardHeight : ChatOverlay.collapsedHeight + pictures + menu) + 2 * padding
@@ -223,6 +224,7 @@ final class WidgetController: NSObject {
         y = min(y, screen.maxY - height)
         let x = min(max(richAnchor.x - width / 2, screen.minX - padding + inset), screen.maxX - width + padding - inset)
         let frame = NSRect(x: x, y: y, width: width, height: height)
+        rememberCard(frame)
         guard chatPanel.frame != frame else { return }
         // Only the user's own dragging should move the point the card grows from.
         settingFrame = true
@@ -238,7 +240,7 @@ final class WidgetController: NSObject {
             resizeStart = chatPanel.frame
         case .drag(let edge, let dx, let dy):
             guard var frame = resizeStart else { return }
-            let screen = (NSScreen.screens.first { $0.frame.contains(richAnchor) } ?? NSScreen.main)?.visibleFrame ?? .zero
+            let screen = (screen(ofCardAt: richAnchor) ?? NSScreen.main)?.visibleFrame ?? .zero
             let widths = (250 + 2 * padding)...(min(900, screen.width) + 2 * padding)
             if edge.across != 0 {
                 let width = min(max(frame.width + dx * edge.across, widths.lowerBound), widths.upperBound)
@@ -267,6 +269,7 @@ final class WidgetController: NSObject {
             }
         case .end:
             resizeStart = nil
+            rememberCard(chatPanel.frame)
             model.settings.prefs.richWidth = cardWidth
             if expandedWidthChosen { model.settings.prefs.richExpandedWidth = expandedCardWidth }
             model.settings.prefs.richExpandedHeight = expandedCardHeight
@@ -277,6 +280,7 @@ final class WidgetController: NSObject {
         // Dragging the card moves the point it grows from, so it stays where it was dropped.
         guard model.inputOpen, model.inputStyle == .rich, !settingFrame else { return }
         richAnchor = NSPoint(x: chatPanel.frame.midX, y: chatPanel.frame.minY)
+        rememberCard(chatPanel.frame)
     }
 
     /// The window grows at once when the conversation opens, and shrinks once it has folded away.
@@ -434,7 +438,7 @@ final class WidgetController: NSObject {
 
     // MARK: Actions
 
-    /// Clicking her gives the slim bar; the shortcut gives the card, at the pointer.
+    /// Clicking her gives the slim bar; the shortcut gives the card, placed as the settings say.
     func toggleWebPanel(_ id: UUID) {
         if !avatarPanel.isVisible, !model.hiddenByUser { avatarPanel.orderFrontRegardless() }
         web.toggle(id)
@@ -448,24 +452,49 @@ final class WidgetController: NSObject {
         model.inputOpen ? closeInput() : openInput(rich: rich)
     }
 
-    func openInput(rich: Bool = false) {
+    func openInput(rich: Bool = false, expanded: Bool = false) {
         if !avatarPanel.isVisible, !model.hiddenByUser { avatarPanel.orderFrontRegardless() }
         model.inputStyle = rich ? .rich : .simple
-        if rich {
-            let pointer = NSEvent.mouseLocation
-            richAnchor = NSPoint(x: pointer.x,
-                                 y: pointer.y - ChatOverlay.foldedCardHeight / 2 - ChatOverlay.padding)
-        }
+        if rich { richAnchor = cardAnchor(expanded: expanded || model.chatExpanded) }
         position()
         chatPanel.orderFrontRegardless()
         model.inputOpen = true
         chatPanel.makeKey()
     }
 
+    private func cardAnchor(expanded: Bool) -> NSPoint {
+        let placement = model.settings.prefs.cardPosition
+        // With nothing remembered, or its screen unplugged, the last position falls back to the centre.
+        if placement == .last,
+           let saved = UserDefaults.standard.string(forKey: Self.cardAnchorKey).map(NSPointFromString),
+           screen(ofCardAt: saved) != nil {
+            return saved
+        }
+        var point = NSEvent.mouseLocation
+        var height = ChatOverlay.foldedCardHeight
+        if placement != .pointer,
+           // The centre of whichever screen the pointer is on.
+           let screen = NSScreen.screens.first(where: { NSMouseInRect(point, $0.frame, false) }) ?? NSScreen.main {
+            point = NSPoint(x: screen.visibleFrame.midX, y: screen.visibleFrame.midY)
+            if expanded { height = expandedCardHeight }
+        }
+        return NSPoint(x: point.x, y: point.y - height / 2 - ChatOverlay.padding)
+    }
+
+    /// The window's shadow margin may hang below the screen, so the card's own bottom edge is looked up.
+    private func screen(ofCardAt anchor: NSPoint) -> NSScreen? {
+        let bottom = NSPoint(x: anchor.x, y: anchor.y + ChatOverlay.padding)
+        return NSScreen.screens.first { $0.frame.contains(bottom) }
+    }
+
+    private func rememberCard(_ frame: NSRect) {
+        UserDefaults.standard.set(NSStringFromPoint(NSPoint(x: frame.midX, y: frame.minY)), forKey: Self.cardAnchorKey)
+    }
+
     /// The card with the conversation already showing; pressed again, it goes away.
     func toggleConversation() {
         if model.inputOpen, model.inputStyle == .rich, model.chatExpanded { return closeInput() }
-        openInput(rich: true)
+        openInput(rich: true, expanded: true)
         model.chatExpanded = true
     }
 

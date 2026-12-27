@@ -53,8 +53,13 @@ struct LookSettings: View {
                     if model.hotKeyConflict {
                         Text("这个组合已被别的程序占用，请换一个。").foregroundStyle(.red).font(.footnote)
                     } else {
-                        Text("在任何软件里按下它，会在鼠标当前位置弹出带她头像的输入卡片（可拖动卡片顶边移动，点头像展开聊天记录）；发送后自动收起，她会开始回复。点桌面上的头像则是简洁的输入条。⌃Space 也是系统切换输入法的默认快捷键，如果按了没反应而是切换了输入法，请在系统设置 → 键盘 → 键盘快捷键 → 输入法里改掉它，或在这里换一个。")
+                        Text("在任何软件里按下它，会弹出带她头像的输入卡片（可拖动卡片顶边移动，点头像展开聊天记录）；发送后自动收起，她会开始回复。点桌面上的头像则是简洁的输入条。⌃Space 也是系统切换输入法的默认快捷键，如果按了没反应而是切换了输入法，请在系统设置 → 键盘 → 键盘快捷键 → 输入法里改掉它，或在这里换一个。")
                             .font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if settings.prefs.globalHotKey || settings.prefs.chatHotKey {
+                    Picker("卡片弹出位置", selection: $settings.prefs.cardPosition) {
+                        ForEach(CardPlacement.allCases) { Text($0.title).tag($0) }
                     }
                 }
                 Toggle("在全屏应用上也显示", isOn: $settings.prefs.fullScreenVisible)

@@ -113,13 +113,18 @@ enum AIActions {
 
     private static let tag = try! NSRegularExpression(
         pattern: #"[ \t]*\[\[\s*noomi\s*[:：]\s*([^\]\n]*?)\s*\]\]"#, options: [.caseInsensitive])
+    /// A sound to be heard with the sentence behind it, as `[[sfx: fried_egg]]`.
+    static let sound = try! NSRegularExpression(
+        pattern: #"[ \t]*\[\[\s*sfx\s*[:：]\s*([^\]\n]*?)\s*\]\]"#, options: [.caseInsensitive])
     /// The start of a marker that is still being written; it must not show or be read out.
     static let unfinished = try! NSRegularExpression(
-        pattern: #"\[\[?(?:n(?:o(?:o(?:m(?:i[^\]\n]*)?)?)?)?)?\]?$"#, options: [.caseInsensitive])
+        pattern: #"\[\[?(?:n(?:o(?:o(?:m(?:i[^\]\n]*)?)?)?)?|s(?:f(?:x[^\]\n]*)?)?)?\]?$"#, options: [.caseInsensitive])
 
     static func strip(_ text: String) -> String {
         guard text.contains("[[") else { return text }
-        return tag.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+        return [tag, sound].reduce(text) { text, marker in
+            marker.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+        }
     }
 
     static func extract(_ text: String) -> [AIAction] {

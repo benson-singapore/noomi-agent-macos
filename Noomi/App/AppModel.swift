@@ -126,6 +126,8 @@ final class AppModel {
     private var idleSeconds = 0
     private var bubbleAge = 0.0
     private var worker: Task<Void, Never>?
+    /// When each sound was last chosen, so the model can be told not to repeat it.
+    private var soundsUsed: [String: Date] = [:]
     private var lingered = 0
     private let noReply = UUID()
     private var flashTask: Task<Void, Never>?
@@ -318,7 +320,17 @@ final class AppModel {
         // Later questions already in the log are not part of this request.
         let messages = Array(session.messages[...asked])
         let autoSpeak = speaksReplies
-        func speak(_ sentence: String) { tts.enqueue(sentence, tag: id) }
+        let withSounds = autoSpeak && settings.prefs.usesCallSounds && !SoundLibrary.forCalls.isEmpty
+        var soundsLeft = withSounds ? SoundLibrary.limit : 0
+        func speak(_ sentence: SpokenSentence) {
+            var sound: SoundEffect?
+            if soundsLeft > 0, let found = sentence.sound.flatMap({ SoundLibrary.forCall($0) }) {
+                sound = found
+                soundsLeft -= 1
+                soundsUsed[found.id] = Date()
+            }
+            tts.enqueue(sentence.text, tag: id, sound: sound)
+        }
 
         var answer = ""
         var splitter = SentenceSplitter()
@@ -332,6 +344,10 @@ final class AppModel {
                 if let playing = await nowPlaying?(), let context = AIActions.context(playing) {
                     persona += "\n\n" + context
                 }
+            }
+            if withSounds {
+                let recent = SoundLibrary.forCalls.filter { Date().timeIntervalSince(soundsUsed[$0.id] ?? .distantPast) < 300 }
+                persona += "\n\n" + SoundLibrary.instructions(recent: recent)
             }
             for try await event in client.stream(messages: messages, persona: persona,
                                                  sessionID: session.remoteID) {
@@ -362,7 +378,7 @@ final class AppModel {
             let parsed = MediaParser.parse(answer, final: true)
             let actions = settings.prefs.aiActions ? perform(AIActions.extract(answer)) : []
             // A reply that was only a marker still gets a word, so the bubble is not empty.
-            let text = parsed.text.isEmpty && !actions.isEmpty ? "好～" : parsed.text
+            let text = parsed.text.isEmpty && (!actions.isEmpty || parsed.items.isEmpty) ? "好～" : parsed.text
             chats.append(ChatMessage(role: .assistant, text: text, media: parsed.items.isEmpty ? nil : parsed.items,
                                      note: actions.isEmpty ? nil : "你已在应用里执行：" + actions.map(\.label).joined(separator: "、")),
                          to: sessionID, after: turn.questionID)

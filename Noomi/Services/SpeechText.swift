@@ -1,15 +1,29 @@
 import Foundation
 
+/// Something to say, and the id of the sound the model wants heard with it.
+struct SpokenSentence {
+    let text: String
+    var sound: String?
+}
+
 /// Turns streamed Markdown into speakable sentences.
 struct SentenceSplitter {
     private var buffer = ""
     private var inCodeBlock = false
+    /// Asked for, but its sentence has not come yet.
+    private var sound: String?
+    /// Stands in for a sound marker, which the parser below would remove along with its place.
+    private static let soundMark = try! NSRegularExpression(pattern: "\u{E000}([^\u{E001}]*)\u{E001}")
 
-    mutating func feed(_ chunk: String) -> [String] {
+    mutating func feed(_ chunk: String) -> [SpokenSentence] {
         buffer += chunk
+        if buffer.contains("[[") {
+            buffer = AIActions.sound.stringByReplacingMatches(
+                in: buffer, range: NSRange(buffer.startIndex..., in: buffer), withTemplate: "\u{E000}$1\u{E001}")
+        }
         // Paths and pictures are shown, never read out.
         buffer = MediaParser.parse(buffer, final: false, trim: false, hideUnfinished: false).text
-        var result: [String] = []
+        var result: [SpokenSentence] = []
         while let end = boundary() {
             let piece = String(buffer[..<end])
             buffer = String(buffer[end...])
@@ -18,8 +32,8 @@ struct SentenceSplitter {
         return result
     }
 
-    mutating func flush() -> String? {
-        defer { buffer = ""; inCodeBlock = false }
+    mutating func flush() -> SpokenSentence? {
+        defer { buffer = ""; inCodeBlock = false; sound = nil }
         return clean(MediaParser.parse(buffer, final: true, trim: false, hideUnfinished: true).text)
     }
 
@@ -41,7 +55,13 @@ struct SentenceSplitter {
         return nil
     }
 
-    private mutating func clean(_ piece: String) -> String? {
+    private mutating func clean(_ marked: String) -> SpokenSentence? {
+        let range = NSRange(marked.startIndex..., in: marked)
+        if !inCodeBlock, let mark = Self.soundMark.firstMatch(in: marked, range: range),
+           let id = Range(mark.range(at: 1), in: marked) {
+            sound = marked[id].lowercased()
+        }
+        let piece = Self.soundMark.stringByReplacingMatches(in: marked, range: range, withTemplate: "")
         if piece.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
             inCodeBlock.toggle()
             return nil
@@ -57,6 +77,8 @@ struct SentenceSplitter {
         }
         text.unicodeScalars.removeAll { $0.properties.isEmojiPresentation || $0.value == 0xFE0F }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return text.contains(where: { $0.isLetter || $0.isNumber }) ? text : nil
+        guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        defer { sound = nil }
+        return SpokenSentence(text: text, sound: sound)
     }
 }

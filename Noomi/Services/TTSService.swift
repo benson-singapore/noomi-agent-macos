@@ -32,6 +32,7 @@ final class TTSService: NSObject {
     private struct Sentence {
         let text: String
         let tag: UUID?
+        let sound: SoundEffect?
         var audio: Audio
     }
 
@@ -50,6 +51,13 @@ final class TTSService: NSObject {
     private var liveComplete = false
     /// After a failed stream the plain request is used for a while.
     private var streamRetryAt = Date.distantPast
+
+    /// Sounds that go with what she says.
+    private let sounds = SoundPlayer()
+    /// Waits for the voice to be ready, so that it is not heard long before it.
+    private var nextSound: SoundEffect?
+    /// The reply the playing sound belongs to.
+    private var soundTag: UUID?
 
     private var queue: [Sentence] = []
     private var activeTag: UUID?
@@ -87,7 +95,7 @@ final class TTSService: NSObject {
     }
 
     /// Adds to the end of the line; audio is fetched right away, even while something else plays.
-    func enqueue(_ text: String, tag: UUID? = nil) {
+    func enqueue(_ text: String, tag: UUID? = nil, sound: SoundEffect? = nil) {
         if worker == nil { lastError = nil }
         let audio: Audio = if settings.prefs.ttsKind == .system {
             .system
@@ -96,7 +104,7 @@ final class TTSService: NSObject {
         } else {
             .file(Task { await synthesize(text) })
         }
-        queue.append(Sentence(text: text, tag: tag, audio: audio))
+        queue.append(Sentence(text: text, tag: tag, sound: sound, audio: audio))
         if worker == nil {
             worker = Task { await drain() }
         }
@@ -105,8 +113,8 @@ final class TTSService: NSObject {
     func speak(_ text: String) {
         stop()
         var splitter = SentenceSplitter()
-        for sentence in splitter.feed(text) { enqueue(sentence) }
-        if let rest = splitter.flush() { enqueue(rest) }
+        for sentence in splitter.feed(text) { enqueue(sentence.text) }
+        if let rest = splitter.flush() { enqueue(rest.text) }
     }
 
     func clearError() {
@@ -126,6 +134,8 @@ final class TTSService: NSObject {
         queue = []
         lastStream = nil
         activeTag = nil
+        nextSound = nil
+        sounds.stop()
         player?.stop()
         player = nil
         endLive()
@@ -140,6 +150,9 @@ final class TTSService: NSObject {
         while !Task.isCancelled, !queue.isEmpty {
             let sentence = queue.removeFirst()
             activeTag = sentence.tag
+            nextSound = sentence.sound
+            // Surroundings last for the whole reply, but not into the next one.
+            if sentence.tag != soundTag { sounds.finish() }
             switch sentence.audio {
             case .system:
                 await speakWithSystem(sentence.text)
@@ -159,6 +172,9 @@ final class TTSService: NSObject {
                 }
             }
             if Task.isCancelled { return }
+            nextSound = nil
+            // What she was doing ends with the sentence about it.
+            if sentence.sound?.kind == .action { sounds.finish() }
             // Nothing is being said while the next one is fetched.
             speakingText = nil
             activeTag = nil
@@ -166,8 +182,21 @@ final class TTSService: NSObject {
         if Task.isCancelled { return }
         worker = nil
         isSpeaking = false
+        sounds.finish()
         // Lets go of the output device until there is something to say again.
         engine.stop()
+    }
+
+    /// Plays the sentence's sound by itself for a moment, then lowers it. Called once the voice is ready.
+    private func leadIn() async {
+        guard let sound = nextSound else { return }
+        nextSound = nil
+        soundTag = activeTag
+        let wait = sounds.start(sound, volume: settings.prefs.callSoundVolume)
+        try? await Task.sleep(for: .seconds(wait))
+        // Cut off meanwhile; another sound may be playing by now.
+        if Task.isCancelled { return }
+        sounds.settle()
     }
 
     /// The server's own streaming address beside the OpenAI-compatible one; nil when it is not worth trying.
@@ -223,7 +252,11 @@ final class TTSService: NSObject {
                 }
                 liveFrames += AVAudioFramePosition(buffer.frameLength)
                 node.scheduleBuffer(buffer, completionHandler: nil)
-                if !node.isPlaying, Double(liveFrames) / liveRate >= Self.cushion { begin(text) }
+                if !node.isPlaying, Double(liveFrames) / liveRate >= Self.cushion {
+                    await leadIn()
+                    if Task.isCancelled { return true }
+                    begin(text)
+                }
             }
         } catch {
             // What has started is finished below; saying it all again would be worse.
@@ -232,7 +265,11 @@ final class TTSService: NSObject {
         guard heard, !Task.isCancelled else { return heard }
         liveComplete = true
         // Shorter than the cushion, so it has not started yet.
-        if !node.isPlaying { begin(text) }
+        if !node.isPlaying {
+            await leadIn()
+            if Task.isCancelled { return true }
+            begin(text)
+        }
         // A moment of silence behind the last piece tells when everything before it has been heard.
         guard let format = AVAudioFormat(standardFormatWithSampleRate: liveRate, channels: node.outputFormat(forBus: 0).channelCount),
               let tail = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)
@@ -270,6 +307,8 @@ final class TTSService: NSObject {
     }
 
     private func speakWithSystem(_ text: String) async {
+        await leadIn()
+        if Task.isCancelled { return }
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(identifier: settings.prefs.systemVoice)
             ?? AVSpeechSynthesisVoice(language: "zh-CN")
@@ -340,6 +379,8 @@ final class TTSService: NSObject {
                 player.enableRate = true
                 player.rate = Float(settings.prefs.speechRate)
             }
+            await leadIn()
+            if Task.isCancelled { return }
             self.player = player
             speakingText = text
             isSpeaking = true

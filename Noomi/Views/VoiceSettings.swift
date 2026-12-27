@@ -59,6 +59,22 @@ struct VoiceSettings: View {
                 }
             }
             Section {
+                Toggle("朗读音效", isOn: $settings.prefs.usesCallSounds)
+                if settings.prefs.usesCallSounds {
+                    Slider(value: $settings.prefs.callSoundVolume, in: 0.2...2, step: 0.2) {
+                        Text("音效音量 \(settings.prefs.callSoundVolume, specifier: "%.1f")×")
+                    }
+                    Button("试听混音") {
+                        model.tts.stop()
+                        model.tts.enqueue("锅里正煎着两个溏心蛋呢，你听。", sound: SoundLibrary.forCall("fried_egg"))
+                    }
+                }
+            } header: {
+                Text("音效")
+            } footer: {
+                Text("回复被朗读时（含语音通话），由 AI 按她正在做的事挑选音效，垫在说话声下面。")
+            }
+            Section {
                 HStack {
                     Button("试听") { model.tts.speak("你好呀，我是\(settings.prefs.name)，很高兴陪着你。") }
                     Button("停止") { model.tts.stop() }

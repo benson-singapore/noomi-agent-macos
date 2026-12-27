@@ -6,6 +6,7 @@ struct AboutSettings: View {
     let updates: ReleaseUpdates
     let checkForUpdates: () -> Void
     private let info = Bundle.main.infoDictionary ?? [:]
+    private let credits = SoundLibrary.all.filter(\.needsCredit)
     private var version: String { ReleaseUpdates.currentVersion ?? "—" }
     private var build: String { info["CFBundleVersion"] as? String ?? "—" }
     private var minimumSystem: String { info["LSMinimumSystemVersion"] as? String ?? "—" }
@@ -73,6 +74,22 @@ struct AboutSettings: View {
                 }
             } footer: {
                 Text("反馈问题时，附上这行版本信息会更容易定位。")
+            }
+
+            if !credits.isEmpty {
+                Section {
+                    DisclosureGroup("音效署名（\(credits.count) 条）") {
+                        ForEach(credits) { sound in
+                            LabeledContent(sound.author) {
+                                if let source = URL(string: sound.source) {
+                                    Link("原素材 · \(sound.license)", destination: source)
+                                }
+                            }
+                        }
+                    }
+                } footer: {
+                    Text("以上音效按 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 授权使用，已转码为 AAC。")
+                }
             }
         }
         .formStyle(.grouped)

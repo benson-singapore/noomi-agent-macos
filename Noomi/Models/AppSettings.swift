@@ -187,6 +187,10 @@ struct Preferences: Codable {
     var speechRate = 1.0
     /// How much louder than synthesised her voice is played; the system voice cannot be raised.
     var voiceBoost = 2.0
+    /// Sounds the model picks to go with her voice, and how loud they are.
+    /// Optional so that older backups still import.
+    var callSounds: Bool?
+    var soundVolume: Double?
     var openAITTSURL = "http://127.0.0.1:61610/v1"
     var openAITTSModel = "tts-1"
     var openAITTSVoice = "zh_female_wenroutaozi_uranus_bigtts"
@@ -195,6 +199,16 @@ struct Preferences: Codable {
 
     var outfitID = Outfit.builtInID
     var looksURL = ""
+
+    var usesCallSounds: Bool {
+        get { callSounds ?? true }
+        set { callSounds = newValue }
+    }
+
+    var callSoundVolume: Double {
+        get { soundVolume ?? 1 }
+        set { soundVolume = newValue }
+    }
 
     var usesDailyLooks: Bool { dailyLooksEnabled == true }
 

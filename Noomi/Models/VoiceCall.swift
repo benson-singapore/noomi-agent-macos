@@ -35,6 +35,8 @@ final class VoiceCall {
         phase = .preparing
         heard = ""
         startedAt = nil
+        // It may have people talking in it.
+        model?.tts.leaveScene()
         task = Task { await run() }
     }
 

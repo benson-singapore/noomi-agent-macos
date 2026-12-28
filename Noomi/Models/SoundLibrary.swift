@@ -57,6 +57,52 @@ enum SoundLibrary {
         var hint: String? { SoundLibrary.hints[category] }
     }
 
+    /// A place she can be in. Few enough to be listed in every message, so no second question is needed.
+    struct Scene {
+        let name: String
+        /// The place itself, then a quieter detail.
+        let layers: [SoundEffect]
+    }
+
+    enum SceneChange {
+        case enter(Scene)
+        case leave
+    }
+
+    private static let sceneLayers: KeyValuePairs = [
+        "早晨起床": ["birds_morning", "clock_tick"],
+        "早餐厨房": ["fridge_hum", "fried_egg"],
+        "做饭": ["extractor_hood", "frying_pan"],
+        "雨天在家": ["rain_drops_window", "cat_purr_long"],
+        "夜晚阳台": ["balcony_night_city"],
+        "冬夜炉边": ["fireplace", "clock_tick"],
+        "夏夜": ["crickets", "electric_fan"],
+        "办公室": ["air_conditioner", "keyboard_typing"],
+        "公交": ["bus_interior"],
+        "地铁": ["metro_interior"],
+        "开车": ["car_interior"],
+        "咖啡馆": ["cafe_ambience"],
+        "菜市场": ["covered_market"],
+        "公园散步": ["wind_trees", "birds_morning"],
+        "海边": ["sea_waves"],
+    ]
+
+    /// - Parameter inCall: leaves out the places with people talking. Going on and on beside an open
+    ///   microphone, they would be taken for the user.
+    static func scenes(inCall: Bool) -> [Scene] {
+        sceneLayers.compactMap { name, ids in
+            let layers = ids.compactMap { sound($0) }
+            return layers.isEmpty || inCall && layers.contains(where: \.vocal) ? nil : Scene(name: name, layers: layers)
+        }
+    }
+
+    /// Reads “场景/雨天在家” or “none”. Nil, for a name that is not known, leaves things as they are.
+    static func change(_ marker: String, in scenes: [Scene]) -> SceneChange? {
+        if marker == "none" { return .leave }
+        let name = marker.split(whereSeparator: { "/／".contains($0) }).last?.trimmingCharacters(in: .whitespaces)
+        return scenes.first { $0.name == name }.map { .enter($0) }
+    }
+
     /// What the model wrote in a marker: which shelf, and what should be heard.
     struct Wish {
         let shelf: Shelf
@@ -133,34 +179,44 @@ enum SoundLibrary {
     }
 
     /// Added to the character's setting when the reply is read aloud.
-    /// - Parameter recent: sounds heard in the last few minutes; the history does not show them.
-    static func instructions(_ shelves: [Shelf], recent: [SoundEffect]) -> String {
+    /// - Parameters:
+    ///   - current: the scene still to be heard from the replies before.
+    ///   - recent: sounds heard in the last few minutes; the history does not show them.
+    static func instructions(_ shelves: [Shelf], scenes: [Scene], current: String?, recent: [SoundEffect]) -> String {
         func index(_ rating: SoundEffect.Rating) -> String {
             shelves.filter { $0.rating == rating }
                 .map { "- \($0.category)" + ($0.hint.map { "：\($0)" } ?? "") }.joined(separator: "\n")
         }
         var text = """
-        【音效】你的回复会被朗读出来，可以让用户听到你身边的声音。每次回复都要先判断当前场景适不适合放音效，并用一个标记给出结论，应用会把标记从文字和朗读里去掉：
-        不放：[[sfx: none]]（写在回复开头）
-        要放：[[sfx: 分类/想要的声音]]（写在对应那句话的前面，声音会垫在这句话下面）
-        分类必须是下面目录里的原名，想要的声音用几个字说清是什么在响，应用会从该分类里找。
+        【音效】你的回复会被朗读出来，可以让用户听到你身边的声音。声音分两层，都用标记写在回复里，应用会把标记从文字和朗读里去掉。
+        一、场景底噪：你此刻所在的地方，会一直垫在说话声下面，跨越多条回复。每次回复开头都先判断，写且只写一个：
+        [[sfx: 场景/场景名]]：能确定你此刻在哪儿。还在原来的地方就写同一个名字，声音不会中断。
+        [[sfx: none]]：安静，原来的底噪也会淡出。
+        可用场景：\(scenes.map(\.name).joined(separator: "、"))。
+        现在的底噪：\(current ?? "无")。
+        二、点缀音效：一个具体的动作或声音，可有可无，多数回复不需要：
+        [[sfx: 分类/想要的声音]]
+        分类必须是下面目录里的原名，想要的声音用几个字说清是什么在响，应用会从该分类里找。写在某句话前面，就和那句话一起响；写在整条回复的最后，就在话音落下后响，适合亲一下、放下杯子、关门这类收尾。
         例如：[[sfx: none]]这里我建议把存储和界面分开。
-        例如：[[sfx: 胖橘/打呼噜]]胖橘正趴我腿上睡着呢。
-        音效目录：
+        例如：[[sfx: 场景/雨天在家]]外面还在下雨，我窝在沙发上呢。
+        例如：[[sfx: none]][[sfx: 胖橘/打呼噜]]胖橘正趴我腿上睡着呢。
+        例如：[[sfx: none]]那我先去睡啦，晚安。[[sfx: 在家日常/关灯]]
+        点缀目录：
         \(index(.daily))
         怎么判断：
-        1. 先看场景。在讨论工作、项目、架构设计、写代码、查资料，或话题严肃、用户难过时，一律 none，即使话里出现了能对上声音的词。刚才在讨论这些、用户只是回一句“好的”“继续”，也算。
-        2. 轻松的场景里，只有这个声音此刻就在你身边响着才放。“胖橘趴在我腿上”可以，“胖橘昨天打了疫苗”不行。
-        3. 目录里没有贴切的、要硬凑才对得上，就 none。用户主动想听某个声音时照给。
-        4. 一次回复通常只有一个标记，用户明确想多听时最多 \(limit) 个音效。
-        5. 不要对用户提起这个标记或判断过程，也不要用文字描写音效。
+        1. 先看话题。在讨论工作、项目、架构设计、写代码、查资料，或话题严肃、用户难过时，一律 none，也不加点缀，即使话里出现了能对上声音的词。刚才在讨论这些、用户只是回一句“好的”“继续”，也算。
+        2. 场景要和时间、你之前说过的行踪一致，没有明确变化就不要换。不知道自己在哪儿就 none，不要为了放声音硬编。
+        3. 点缀只在这个声音此刻就在你身边响着时才加。“胖橘趴在我腿上”可以，“胖橘昨天打了疫苗”不行。场景里已经有的声音不用再点缀。
+        4. 目录里没有贴切的、要硬凑才对得上，就不加。用户主动想听某个声音时照给。
+        5. 点缀通常最多 1 个，用户明确想多听时最多 \(limit) 个。
+        6. 不要对用户提起标记或判断过程，也不要用文字描写音效。
         """
         let adult = index(.adult)
         if !adult.isEmpty {
             text += "\n成人音效目录（用户已确认年满 18 周岁并主动开启，文字聊天和语音通话里都可以用，不限于特定情境；和你这句话对得上就自然带上，不用等用户开口要。用户或你扮演的角色可能未成年时，一律不用）：\n\(adult)"
         }
         if !recent.isEmpty {
-            text += "\n刚刚已经放过：\(recent.map(\.name).joined(separator: "、"))。别频繁放，也别重复同一个，除非用户想再听。"
+            text += "\n刚刚已经放过的点缀：\(recent.map(\.name).joined(separator: "、"))。别频繁放，也别重复同一个，除非用户想再听。"
         }
         return text
     }

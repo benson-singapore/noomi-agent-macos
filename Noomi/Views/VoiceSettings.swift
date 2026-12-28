@@ -85,7 +85,7 @@ struct VoiceSettings: View {
             } header: {
                 Text("音效")
             } footer: {
-                Text("回复被朗读时（含语音通话），由 AI 判断场景是否合适，再从对应分类里挑选音效，垫在说话声下面。每次放音效会多一次很短的模型请求。")
+                Text("回复被朗读时（含语音通话），由 AI 判断是否合适：场景底噪（如雨天在家）会跨回复持续，约 2 分钟没说话后淡出；点缀音效从对应分类里挑选，每次会多一次很短的模型请求。")
             }
             Section {
                 HStack {
@@ -103,6 +103,9 @@ struct VoiceSettings: View {
             if settings.prefs.ttsKind == .openAI, !settings.ttsAPIKey.isEmpty, catalogue.isEmpty {
                 loadVoices()
             }
+        }
+        .onChange(of: settings.prefs.usesCallSounds) { _, on in
+            if !on { model.tts.leaveScene() }
         }
         // An error or catalogue from the previous server no longer applies.
         .onChange(of: [settings.prefs.ttsKind.rawValue, settings.prefs.openAITTSURL,

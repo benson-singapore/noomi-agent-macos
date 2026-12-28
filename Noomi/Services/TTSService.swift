@@ -26,6 +26,8 @@ final class TTSService: NSObject {
         case system
         /// A whole recording, played once it has all arrived.
         case file(Task<Data?, Never>)
+        /// Nothing is said; only the sound is heard.
+        case silent
         /// Played while it is still arriving.
         case live(SpeechStream)
     }
@@ -34,6 +36,7 @@ final class TTSService: NSObject {
         let tag: UUID?
         /// Still being picked, perhaps.
         let sound: Task<SoundEffect?, Never>?
+        let scene: SoundLibrary.SceneChange?
         var audio: Audio
     }
 
@@ -62,6 +65,11 @@ final class TTSService: NSObject {
     private var soundKind: SoundEffect.Kind?
     /// The reply the playing sound belongs to.
     private var soundTag: UUID?
+    private var nextScene: SoundLibrary.SceneChange?
+    /// Ends the scene when nothing has been said for a while.
+    private var sceneEnd: Task<Void, Never>?
+    /// The scene to be heard now.
+    var scene: String? { sounds.scene }
 
     private var queue: [Sentence] = []
     private var activeTag: UUID?
@@ -99,16 +107,19 @@ final class TTSService: NSObject {
     }
 
     /// Adds to the end of the line; audio is fetched right away, even while something else plays.
-    func enqueue(_ text: String, tag: UUID? = nil, sound: Task<SoundEffect?, Never>? = nil) {
+    func enqueue(_ text: String, tag: UUID? = nil, sound: Task<SoundEffect?, Never>? = nil,
+                 scene: SoundLibrary.SceneChange? = nil) {
         if worker == nil { lastError = nil }
-        let audio: Audio = if settings.prefs.ttsKind == .system {
+        let audio: Audio = if text.isEmpty {
+            .silent
+        } else if settings.prefs.ttsKind == .system {
             .system
         } else if let stream = liveStream(text) {
             .live(stream)
         } else {
             .file(Task { await synthesize(text) })
         }
-        queue.append(Sentence(text: text, tag: tag, sound: sound, audio: audio))
+        queue.append(Sentence(text: text, tag: tag, sound: sound, scene: scene, audio: audio))
         if worker == nil {
             worker = Task { await drain() }
         }
@@ -131,7 +142,7 @@ final class TTSService: NSObject {
         queue.forEach { sentence in
             sentence.sound?.cancel()
             switch sentence.audio {
-            case .system: break
+            case .system, .silent: break
             case .file(let task): task.cancel()
             case .live(let stream): stream.cancel()
             }
@@ -142,6 +153,8 @@ final class TTSService: NSObject {
         nextSound?.cancel()
         nextSound = nil
         soundStart?.cancel()
+        nextScene = nil
+        sceneEnd?.cancel()
         sounds.stop()
         player?.stop()
         player = nil
@@ -154,13 +167,17 @@ final class TTSService: NSObject {
     }
 
     private func drain() async {
+        sceneEnd?.cancel()
         while !Task.isCancelled, !queue.isEmpty {
             let sentence = queue.removeFirst()
             activeTag = sentence.tag
             nextSound = sentence.sound
+            nextScene = sentence.scene
             // Surroundings last for the whole reply, but not into the next one.
             if sentence.tag != soundTag { sounds.finish() }
             switch sentence.audio {
+            case .silent:
+                await playAlone()
             case .system:
                 await speakWithSystem(sentence.text)
             case .file(let task):
@@ -193,13 +210,57 @@ final class TTSService: NSObject {
         worker = nil
         isSpeaking = false
         sounds.finish()
+        sounds.duck(false)
+        lingerScene()
         // Lets go of the output device until there is something to say again.
         engine.stop()
+    }
+
+    private func changeScene() {
+        switch nextScene {
+        case .enter(let scene): sounds.enter(scene, volume: settings.prefs.callSoundVolume)
+        case .leave: sounds.leave()
+        case nil: break
+        }
+        nextScene = nil
+    }
+
+    /// She stays where she is between replies, until the conversation has gone quiet.
+    private func lingerScene() {
+        sceneEnd = Task {
+            try? await Task.sleep(for: .seconds(120))
+            if !Task.isCancelled { sounds.leave() }
+        }
+    }
+
+    /// Puts an end to the surroundings, but not to what she is saying.
+    func leaveScene() {
+        sounds.leave()
+    }
+
+    /// A sound with no words to it, behind the last sentence. Given up when it is not picked in time.
+    private func playAlone() async {
+        changeScene()
+        guard let choice = nextSound else { return }
+        nextSound = nil
+        let limit = Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if !Task.isCancelled { choice.cancel() }
+        }
+        let sound = await choice.value
+        limit.cancel()
+        guard let sound, !Task.isCancelled else { return }
+        soundTag = activeTag
+        soundKind = sound.kind
+        sounds.start(sound, volume: settings.prefs.callSoundVolume)
+        try? await Task.sleep(for: .seconds(min(sound.duration - (sound.start ?? 0), 2.5)))
     }
 
     /// Starts the sentence's sound. Called once the voice is ready, so that it is not heard long before it.
     /// One that is still being picked joins in as soon as it is known; the voice does not wait.
     private func startSound() {
+        changeScene()
+        sounds.duck(true)
         guard let choice = nextSound else { return }
         nextSound = nil
         let tag = activeTag

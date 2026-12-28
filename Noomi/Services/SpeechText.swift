@@ -2,8 +2,13 @@ import Foundation
 
 /// Something to say, and the id of the sound the model wants heard with it.
 struct SpokenSentence {
+    /// Empty when a reply ends in nothing but markers.
     let text: String
     var sound: String?
+    /// To be heard once the sentence is over.
+    var after: String?
+    /// Where she is from here on; `none` for silence.
+    var scene: String?
 }
 
 /// Turns streamed Markdown into speakable sentences.
@@ -14,6 +19,8 @@ struct SentenceSplitter {
     private var started = false
     /// Asked for, but its sentence has not come yet.
     private var sound: String?
+    private var scene: String?
+    private static let sceneMark = try! NSRegularExpression(pattern: "\u{E000}(none|场景[/／][^\u{E001}]*)\u{E001}", options: .caseInsensitive)
     /// Stands in for a sound marker, which the parser below would remove along with its place.
     private static let soundMark = try! NSRegularExpression(pattern: "\u{E000}([^\u{E001}]*)\u{E001}")
 
@@ -22,8 +29,13 @@ struct SentenceSplitter {
         if buffer.contains("[[") {
             buffer = AIActions.sound.stringByReplacingMatches(
                 in: buffer, range: NSRange(buffer.startIndex..., in: buffer), withTemplate: "\u{E000}$1\u{E001}")
-            // "No sound" is no mark at all, or it would hold back the early first piece.
-            buffer = buffer.replacingOccurrences(of: "\u{E000}none\u{E001}", with: "", options: .caseInsensitive)
+            // A scene belongs to no sentence in particular, and must not hold back the early first piece.
+            let range = NSRange(buffer.startIndex..., in: buffer)
+            if let mark = Self.sceneMark.matches(in: buffer, range: range).last,
+               let name = Range(mark.range(at: 1), in: buffer) {
+                scene = buffer[name].lowercased()
+                buffer = Self.sceneMark.stringByReplacingMatches(in: buffer, range: range, withTemplate: "")
+            }
         }
         // Paths and pictures are shown, never read out.
         buffer = MediaParser.parse(buffer, final: false, trim: false, hideUnfinished: false).text
@@ -37,8 +49,10 @@ struct SentenceSplitter {
     }
 
     mutating func flush() -> SpokenSentence? {
-        defer { buffer = ""; inCodeBlock = false; sound = nil; started = false }
-        return clean(MediaParser.parse(buffer, final: true, trim: false, hideUnfinished: true).text)
+        defer { buffer = ""; inCodeBlock = false; sound = nil; scene = nil; started = false }
+        if let last = clean(MediaParser.parse(buffer, final: true, trim: false, hideUnfinished: true).text) { return last }
+        // A sound behind the last sentence is meant to follow it.
+        return sound == nil && scene == nil ? nil : SpokenSentence(text: "", after: sound, scene: scene)
     }
 
     private func boundary() -> String.Index? {
@@ -64,9 +78,17 @@ struct SentenceSplitter {
 
     private mutating func clean(_ marked: String) -> SpokenSentence? {
         let range = NSRange(marked.startIndex..., in: marked)
-        if !inCodeBlock, let mark = Self.soundMark.firstMatch(in: marked, range: range),
-           let id = Range(mark.range(at: 1), in: marked) {
-            sound = marked[id].lowercased()
+        var after: String?
+        if !inCodeBlock {
+            for mark in Self.soundMark.matches(in: marked, range: range) {
+                guard let whole = Range(mark.range, in: marked), let id = Range(mark.range(at: 1), in: marked) else { continue }
+                // Between the last word and its full stop, it comes after the sentence.
+                if Self.hasWords(marked[..<whole.lowerBound]), !Self.hasWords(marked[whole.upperBound...]) {
+                    after = marked[id].lowercased()
+                } else {
+                    sound = marked[id].lowercased()
+                }
+            }
         }
         let piece = Self.soundMark.stringByReplacingMatches(in: marked, range: range, withTemplate: "")
         if piece.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
@@ -85,7 +107,13 @@ struct SentenceSplitter {
         text.unicodeScalars.removeAll { $0.properties.isEmojiPresentation || $0.value == 0xFE0F }
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
-        defer { sound = nil; started = true }
-        return SpokenSentence(text: text, sound: sound)
+        defer { sound = nil; scene = nil; started = true }
+        return SpokenSentence(text: text, sound: sound, after: after, scene: scene)
+    }
+
+    private static func hasWords(_ part: Substring) -> Bool {
+        let part = String(part)
+        return soundMark.stringByReplacingMatches(in: part, range: NSRange(part.startIndex..., in: part), withTemplate: "")
+            .contains { $0.isLetter || $0.isNumber }
     }
 }

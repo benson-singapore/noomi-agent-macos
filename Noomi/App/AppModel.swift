@@ -352,15 +352,24 @@ final class AppModel {
         let autoSpeak = speaksReplies
         let shelves = autoSpeak && settings.prefs.usesCallSounds
             ? SoundLibrary.shelves(adult: settings.prefs.usesAdultSounds) : []
+        let scenes = shelves.isEmpty ? [] : SoundLibrary.scenes(inCall: call.isActive)
         var soundsLeft = SoundLibrary.limit
+        var lastSpoken = ""
+        /// Picked while the voice is being made, so nothing waits for it.
+        func pick(_ marker: String?) -> Task<SoundEffect?, Never>? {
+            guard soundsLeft > 0, let wish = marker.flatMap({ SoundLibrary.wish($0, in: shelves) }) else { return nil }
+            soundsLeft -= 1
+            let sentence = lastSpoken
+            return Task { await pickSound(wish, for: sentence) }
+        }
         func speak(_ sentence: SpokenSentence) {
-            var sound: Task<SoundEffect?, Never>?
-            if soundsLeft > 0, let wish = sentence.sound.flatMap({ SoundLibrary.wish($0, in: shelves) }) {
-                soundsLeft -= 1
-                // Picked while the voice is being made, so nothing waits for it.
-                sound = Task { await pickSound(wish, for: sentence.text) }
+            if !sentence.text.isEmpty { lastSpoken = sentence.text }
+            let scene = sentence.scene.flatMap { SoundLibrary.change($0, in: scenes) }
+            let sound = pick(sentence.sound), after = pick(sentence.after)
+            if !sentence.text.isEmpty { tts.enqueue(sentence.text, tag: id, sound: sound, scene: scene) }
+            if after != nil || sentence.text.isEmpty && scene != nil {
+                tts.enqueue("", tag: id, sound: after, scene: sentence.text.isEmpty ? scene : nil)
             }
-            tts.enqueue(sentence.text, tag: id, sound: sound)
         }
 
         var answer = ""
@@ -389,7 +398,7 @@ final class AppModel {
             }
             if !shelves.isEmpty {
                 let recent = SoundLibrary.all.filter { recentSounds.contains($0.id) }
-                persona += "\n\n" + SoundLibrary.instructions(shelves, recent: recent)
+                persona += "\n\n" + SoundLibrary.instructions(shelves, scenes: scenes, current: tts.scene, recent: recent)
             }
             for try await event in client.stream(messages: messages, persona: persona,
                                                  sessionID: session.remoteID) {

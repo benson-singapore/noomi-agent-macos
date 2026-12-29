@@ -6,6 +6,7 @@ struct LookSettings: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var loginError = ""
     @State private var backupPassword = ""
+    @State private var pairing = false
     @State private var backupChats = false
     @State private var backupStatus = ""
     @State private var backupFailed = false
@@ -120,6 +121,7 @@ struct LookSettings: View {
                 HStack {
                     Button("导出配置…", action: exportSettings)
                     Button("导入配置…", action: importSettings)
+                    Button("手机扫码同步…") { pairing = true }
                 }
                 if !backupStatus.isEmpty {
                     Text(backupStatus).font(.footnote)
@@ -131,6 +133,7 @@ struct LookSettings: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $pairing) { PairingSheet(settings: model.settings) }
     }
 
     private func report(_ text: String, failed: Bool = false) {

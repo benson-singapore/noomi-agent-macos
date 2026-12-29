@@ -403,8 +403,9 @@ struct LookVideos: View {
     private var framingControls: some View {
         HStack(spacing: 16) {
             slider("放大", systemImage: "plus.magnifyingglass", value: $zoom, range: 1...2)
-            // To the right the picture moves up, so more of the lower body shows.
-            slider("上下", systemImage: "arrow.up.and.down", value: $focusY, range: 0...1)
+            let verticalPosition = Binding(get: { -focusY }, set: { focusY = -$0 })
+            slider("向左上移，向右下移", systemImage: "arrow.up.and.down",
+                   value: verticalPosition, range: -1...0.25)
             Button("默认") {
                 zoom = LookVideo.defaultZoom
                 focusY = LookVideo.defaultFocusY

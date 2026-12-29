@@ -181,7 +181,8 @@ struct LookVideo: Codable, Identifiable, Equatable {
     var crop: ClipCrop?
     /// Chosen by the user for the whole look. Unset, each situation has its own framing.
     var zoom: Double?
-    /// Which part of the picture stays in view, from the top (0) to the bottom (1).
+    /// Which part of the picture stays in view, from top (0) to bottom (1).
+    /// Negative values move the picture below the top edge by a fraction of the frame height.
     var focusY: Double?
 
     static let defaultZoom = 1.25

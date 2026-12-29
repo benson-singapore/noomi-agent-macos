@@ -187,7 +187,7 @@ final class AvatarMediaView: NSView {
         let fill = max(bounds.width / natural.width, bounds.height / natural.height) * framing.zoom
         let size = CGSize(width: natural.width * fill, height: natural.height * fill)
         return CGRect(x: (bounds.width - size.width) * framing.focus.x,
-                      y: (bounds.height - size.height) * (1 - framing.focus.y),
+                      y: verticalOrigin(for: size.height),
                       width: size.width, height: size.height)
     }
 
@@ -195,8 +195,16 @@ final class AvatarMediaView: NSView {
         let size = CGSize(width: bounds.width * framing.zoom, height: bounds.height * framing.zoom)
         // Layer coordinates run upwards, so the top of the picture is at the far end.
         return CGRect(x: (bounds.width - size.width) * framing.focus.x,
-                      y: (bounds.height - size.height) * (1 - framing.focus.y),
+                      y: verticalOrigin(for: size.height),
                       width: size.width, height: size.height)
+    }
+
+    private func verticalOrigin(for height: CGFloat) -> CGFloat {
+        let topAligned = bounds.height - height
+        let focusY = framing.focus.y
+        // A negative focus moves the top edge below the frame's top, even at 1× zoom.
+        if focusY < 0 { return topAligned + bounds.height * focusY }
+        return topAligned * (1 - focusY)
     }
 
     private func showImage(_ url: URL) {

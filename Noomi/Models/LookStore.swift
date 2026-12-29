@@ -278,7 +278,9 @@ final class LookStore {
     /// What the outfit preference holds while one of these looks is worn.
     var outfitID: String { kind == .daily ? Outfit.dailyID : Outfit.presetID }
     private var isEnabled: Bool { kind == .preset || settings.prefs.usesDailyLooks }
-    private static let pageSize = 12
+    private static let pageSize = 60
+    /// Albums hold at most ten messages with neighbouring ids.
+    private static let albumSpan = 11
 
     private(set) var looks: [Look] = []
     private(set) var activeID: Int?
@@ -287,8 +289,6 @@ final class LookStore {
     private(set) var lastRefresh: Date?
     /// `offset_id` of the next, older page; 0 when there is none.
     private(set) var nextOffset = 0
-    /// Set while a hand-picked look overrides the daily one.
-    private(set) var pickedAt: Date?
 
     private let settings: AppSettings
     private let folder: URL
@@ -300,8 +300,13 @@ final class LookStore {
     private(set) var downloadingID: Int?
     /// What the last refresh found, e.g. "共 5 套，新增 1 套".
     private(set) var note: String?
-    private var skipped = 0
-    private var failed = 0
+    /// How the loading is coming along, while it is.
+    private(set) var status: String?
+    /// Goes on by itself, whether or not the window that asked for it is still open.
+    private var sync: Task<Void, Never>?
+    /// Telegram turns away too many requests at once, so all of them take turns.
+    private var nextTurn = Date.distantPast
+    private var pausedUntil = Date.distantPast
     private var used: [Int: Date] = [:]
     /// Looks the user has hearted; they are kept across refreshes and restarts.
     private(set) var favorites: Set<Int> = []
@@ -317,7 +322,6 @@ final class LookStore {
     private struct Saved: Codable {
         var looks: [Look]
         var activeID: Int?
-        var pickedAt: Date?
         var lastRefresh: Date?
         var nextOffset: Int
         /// When each look's videos were last put on, so the longest-unused can be dropped.
@@ -337,7 +341,6 @@ final class LookStore {
         if let data = try? Data(contentsOf: indexURL), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             looks = saved.looks.filter { $0.clips != nil }
             activeID = saved.activeID
-            pickedAt = saved.pickedAt
             lastRefresh = saved.lastRefresh
             nextOffset = saved.nextOffset
             used = saved.used ?? [:]
@@ -523,86 +526,113 @@ final class LookStore {
 
     // MARK: Loading
 
-    /// Rechecks the loaded range. A look that was not there before takes over from a hand-picked one;
-    /// otherwise the newest is shown unless one was picked.
-    func refresh() async {
-        guard isEnabled, !isLoading else { return }
+    /// Reads the whole topic in the background, page by page. The look being worn stays on.
+    func refresh() async { await load(from: nil) }
+
+    /// Goes on where loading broke off.
+    func loadMore() async {
+        guard nextOffset > 0 else { return }
+        await load(from: nextOffset)
+    }
+
+    private func load(from cursor: Int?) async {
+        guard isEnabled, sync == nil else { return }
         isLoading = true
-        defer { isLoading = false }
-        do {
-            skipped = 0
-            failed = 0
-            let known = Set(looks.map(\.id))
-            let newestKnown = looks.first?.id
-            let oldest = known.min()
-            var page = try await fetchLooks(before: nil)
-            var refreshed: [Int: Look] = [:]
-            while true {
-                for look in page.looks { refreshed[look.id] = look }
-                guard let oldest, page.next > oldest else { break }
-                let cursor = page.next
-                page = try await fetchLooks(before: cursor)
-                guard page.next < cursor else { throw ServiceError(message: "形象接口分页未前进") }
-            }
-            let fresh = Set(refreshed.keys)
-            let removed = known.subtracting(fresh)
-            let added = fresh.subtracting(known).count
-            for look in looks where (look.photoPath ?? look.thumbPath) !=
-                (refreshed[look.id]?.photoPath ?? refreshed[look.id]?.thumbPath) {
-                pictures[look.id] = nil
-                try? FileManager.default.removeItem(at: pictureFile(look.id))
-            }
-            looks = refreshed.values.sorted { $0.date > $1.date }
-            nextOffset = page.next
-            favorites.subtract(removed)
-            for id in removed {
-                pictures[id] = nil
-                used[id] = nil
-                grouping[id] = nil
-                names[id] = nil
-            }
-            if let activeID, removed.contains(activeID) {
-                self.activeID = nil
-                pickedAt = nil
-            }
-            note = "共 \(looks.count) 套，新增 \(added) 套"
-                + (skipped > 0 ? "；\(skipped) 条带标签的消息没找到视频，已跳过" : "")
-                + (failed > 0 ? "；\(failed) 套读取失败，再点一次刷新" : "")
-            lastRefresh = Date()
-            error = looks.isEmpty ? "这个话题里还没有带 \(tag) 的内容" : nil
-            if kind == .daily, let newest = looks.first, newest.id != newestKnown { pickedAt = nil }
-            save()
-            if pickedAt == nil, kind == .daily || activeID == nil, let newest = looks.first {
+        let task = Task {
+            await readTopic(from: cursor)
+            status = nil
+            isLoading = false
+            sync = nil
+        }
+        sync = task
+        await task.value
+        if cursor == nil, error == nil {
+            if kind == .preset, activeID == nil, let newest = looks.first {
                 await activate(newest)
             } else if let active, missingCount(active) > 0, downloadingID == nil {
                 // Clips can be missing after a failed download.
                 await activate(active)
             }
-        } catch {
-            self.error = describe(error)
         }
     }
 
-    func loadMore() async {
-        guard isEnabled, !isLoading, nextOffset > 0 else { return }
-        isLoading = true
-        defer { isLoading = false }
+    /// Every message is read once, newest first, rather than each album by itself: a few requests for
+    /// the lot. An album's videos come after its caption, so they are in by the time that turns up.
+    private func readTopic(from cursor: Int?) async {
+        let known = Set(looks.map(\.id))
+        var messages: [Int: Message] = [:]
+        var found: Set<Int> = []
+        var withoutVideo = 0
+        // The videos of the next caption may be on the page before.
+        var offset = cursor.map { $0 + Self.albumSpan }
+        error = nil
+        status = "后台同步中…"
         do {
-            let page = try await fetchLooks(before: nextOffset)
-            let known = Set(looks.map(\.id))
-            looks += page.looks.filter { !known.contains($0.id) }
-            nextOffset = page.next
-            error = nil
-            save()
+            while true {
+                var query = ["limit": String(Self.pageSize)]
+                if let offset { query["offset_id"] = String(offset) }
+                let page = try await list(query).messages
+                // Only an empty page is the end: the server also says so when one merely comes up short.
+                guard let last = page.map(\.id).min(), last < offset ?? .max else { break }
+                for message in page { messages[message.id] = message }
+                for caption in page where caption.id < cursor ?? .max && caption.text?.contains(tag) == true {
+                    found.insert(caption.id)
+                    if let look = look(caption, in: messages) {
+                        put(look)
+                    } else if !known.contains(caption.id) {
+                        withoutVideo += 1
+                    }
+                }
+                offset = last
+                // Already read again above a resumed position; never move that back up.
+                nextOffset = min(last, cursor ?? .max)
+                save()
+                status = "后台同步中，已加载 \(looks.count) 套…"
+            }
+            nextOffset = 0
+            if cursor == nil {
+                // Whatever was not met on the way only goes once its post is seen to be gone.
+                for id in known.subtracting(found) where try await isGone(id) { remove(id) }
+            }
+            let added = looks.count { !known.contains($0.id) }
+            note = "已全部加载，共 \(looks.count) 套，新增 \(added) 套"
+                + (withoutVideo > 0 ? "；\(withoutVideo) 条带标签的消息没有视频，已跳过" : "")
+            lastRefresh = Date()
+            if looks.isEmpty { error = "这个话题里还没有带 \(tag) 的内容" }
         } catch {
+            // What has been read stays, and the rest is loaded from `nextOffset`.
             self.error = describe(error)
         }
+        save()
+    }
+
+    /// Adds a look, or takes over what has changed about it.
+    private func put(_ look: Look) {
+        if let index = looks.firstIndex(where: { $0.id == look.id }) {
+            let old = looks[index]
+            if (old.photoPath ?? old.thumbPath) != (look.photoPath ?? look.thumbPath) { forgetPicture(look.id) }
+            if old != look { looks[index] = look }
+        } else {
+            looks.insert(look, at: looks.firstIndex { $0.date < look.date } ?? looks.endIndex)
+        }
+    }
+
+    private func remove(_ id: Int) {
+        looks.removeAll { $0.id == id }
+        forgetPicture(id)
+        favorites.remove(id)
+        used[id] = nil
+        grouping[id] = nil
+        names[id] = nil
+        if activeID == id { activeID = nil }
+    }
+
+    private func forgetPicture(_ id: Int) {
+        pictures[id] = nil
+        try? FileManager.default.removeItem(at: pictureFile(id))
     }
 
     func pick(_ look: Look) async {
-        // Choosing the newest one is the same as following along.
-        pickedAt = look.id == looks.first?.id ? nil : Date()
-        save()
         await activate(look)
     }
 
@@ -663,7 +693,7 @@ final class LookStore {
     private func download(_ path: String, to file: URL) async throws {
         if FileManager.default.fileExists(atPath: file.path) { return }
         guard let url = remoteURL(path) else { throw ServiceError(message: "素材地址无效") }
-        let (temporary, response) = try await URLSession.shared.download(for: request(url))
+        let (temporary, response) = try await paced(every: 0.3) { try await URLSession.shared.download(for: request(url)) }
         try ServiceError.check(response)
         if !FileManager.default.fileExists(atPath: file.path) {
             try FileManager.default.moveItem(at: temporary, to: file)
@@ -701,7 +731,7 @@ final class LookStore {
             return data
         }
         guard let path = look.photoPath ?? look.thumbPath, let url = remoteURL(path) else { return nil }
-        guard let (data, response) = try? await URLSession.shared.data(for: request(url)),
+        guard let (data, response) = try? await paced(every: 0.3, { try await URLSession.shared.data(for: request(url)) }),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         pictures[look.id] = data
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -747,7 +777,6 @@ final class LookStore {
 
     private struct Listing: Decodable {
         var messages: [Message]
-        var next_offset_id: Int?
     }
 
     private struct Envelope: Decodable {
@@ -778,79 +807,76 @@ final class LookStore {
         // A bare "#" or "+" would be read as something else by the server.
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = parts.url else { throw ServiceError(message: "形象接口地址无效") }
-        let (data, response) = try await URLSession.shared.data(for: request(url))
+        let (data, response) = try await paced(every: 1) { try await URLSession.shared.data(for: request(url)) }
         try ServiceError.check(response, body: data)
         // Replies are wrapped as {code, message, data}; accept the bare form too.
         if let wrapped = try? JSONDecoder().decode(Envelope.self, from: data) { return wrapped.data }
         return try JSONDecoder().decode(Listing.self, from: data)
     }
 
-    /// Searches for tagged captions, then reads each one's album for the clips.
-    private func fetchLooks(before offset: Int?) async throws -> (looks: [Look], next: Int) {
-        var query = ["q": tag, "limit": String(Self.pageSize)]
-        if let offset { query["offset_id"] = String(offset) }
-        let found = try await list(query)
-        var captions = found.messages.filter { $0.text?.contains(tag) == true }
-        if offset == nil {
-            // The server's search can lag behind new posts, so the newest messages are read directly too.
-            if let recent = try? await list(["limit": "60"]) {
-                let have = Set(captions.map(\.id))
-                captions += recent.messages.filter { $0.text?.contains(tag) == true && !have.contains($0.id) }
+    /// Whether the post itself is no longer there. Not when that cannot be told.
+    private func isGone(_ id: Int) async throws -> Bool {
+        let nearby = try await list(["limit": "20", "offset_id": String(id + Self.albumSpan)]).messages
+        return !nearby.isEmpty && nearby.first { $0.id == id }?.text?.contains(tag) != true
+    }
+
+    /// Puts a caption together with the videos of its album; nil when there are none.
+    private func look(_ caption: Message, in messages: [Int: Message]) -> Look? {
+        let existing = looks.first { $0.id == caption.id }
+        var videos: [LookVideo] = []
+        for id in caption.id + 1..<caption.id + Self.albumSpan {
+            guard let message = messages[id] else { continue }
+            // The next caption ends this one's album.
+            if message.text?.contains(tag) == true { break }
+            guard let media = message.media, media.type == "video",
+                  caption.grouped_id == nil || message.grouped_id == caption.grouped_id else { continue }
+            let name = ((media.file_name ?? "clip-\(id)") as NSString).deletingPathExtension
+            videos.append(LookVideo(id: id, name: name, path: media.url,
+                                    scenes: LookSlot.guess(name).map(\.rawValue)))
+        }
+        guard !videos.isEmpty else { return nil }
+        let old = Dictionary(uniqueKeysWithValues: (existing?.clips ?? []).map { ($0.id, $0) })
+        let hasNewClips = videos.contains { old[$0.id] == nil }
+        for index in videos.indices {
+            if let previous = old[videos[index].id] {
+                videos[index].scenes = previous.scenes
+                videos[index].crop = previous.crop
+                videos[index].zoom = previous.zoom
+                videos[index].focusY = previous.focusY
+            } else if let sibling = old.values.first {
+                // A clip that came later is framed like the rest.
+                videos[index].zoom = sibling.zoom
+                videos[index].focusY = sibling.focusY
             }
         }
-        let tagged = captions.map(\.id).sorted()
-        var result: [Look] = []
-        var lastFailure: Error?
-        for caption in captions {
-            let existing = looks.first { $0.id == caption.id }
-            // Albums hold at most ten messages with neighbouring ids; the next caption ends this one's.
-            // One album that cannot be read must not stop the others from being refreshed.
-            let nearby: Listing
-            do {
-                nearby = try await list(["limit": "20", "offset_id": String(caption.id + 11)])
-            } catch {
-                if let existing { result.append(existing) }
-                failed += 1
-                lastFailure = error
-                continue
-            }
-            guard let caption = nearby.messages.first(where: { $0.id == caption.id }),
-                  caption.text?.contains(tag) == true else { continue }
-            let end = tagged.first { $0 > caption.id } ?? Int.max
-            var videos: [LookVideo] = []
-            for message in nearby.messages.sorted(by: { $0.id < $1.id })
-            where message.id > caption.id && message.id < end && message.media?.type == "video"
-                && (caption.grouped_id == nil || message.grouped_id == caption.grouped_id) {
-                let media = message.media!
-                let name = ((media.file_name ?? "clip-\(message.id)") as NSString).deletingPathExtension
-                videos.append(LookVideo(id: message.id, name: name, path: media.url,
-                                        scenes: LookSlot.guess(name).map(\.rawValue)))
-            }
-            guard !videos.isEmpty else { skipped += 1; continue }
-            let old = Dictionary(uniqueKeysWithValues: (existing?.clips ?? []).map { ($0.id, $0) })
-            let hasNewClips = videos.contains { old[$0.id] == nil }
-            for index in videos.indices {
-                if let previous = old[videos[index].id] {
-                    videos[index].scenes = previous.scenes
-                    videos[index].crop = previous.crop
-                    videos[index].zoom = previous.zoom
-                    videos[index].focusY = previous.focusY
-                } else if let sibling = old.values.first {
-                    // A clip that came later is framed like the rest.
-                    videos[index].zoom = sibling.zoom
-                    videos[index].focusY = sibling.focusY
-                }
-            }
-            result.append(Look(id: caption.id, date: Date(timeIntervalSince1970: caption.date),
-                               text: caption.text ?? "",
-                               thumbPath: caption.media?.thumb_url, photoPath: caption.media?.url,
-                               clips: videos, tagged: hasNewClips ? nil : existing?.tagged))
+        return Look(id: caption.id, date: Date(timeIntervalSince1970: caption.date), text: caption.text ?? "",
+                    thumbPath: caption.media?.thumb_url, photoPath: caption.media?.url,
+                    clips: videos, tagged: hasNewClips ? nil : existing?.tagged)
+    }
+
+    /// Waits for its turn before asking, and asks again later when there were too many requests.
+    private func paced<Body>(every gap: TimeInterval,
+                             _ ask: () async throws -> (Body, URLResponse)) async throws -> (Body, URLResponse) {
+        var refusals = 0
+        while true {
+            let turn = max(Date(), nextTurn, pausedUntil)
+            nextTurn = turn.addingTimeInterval(gap)
+            try await Task.sleep(for: .seconds(max(0, turn.timeIntervalSinceNow)))
+            // Somebody else was turned away in the meantime.
+            if pausedUntil > Date() { continue }
+            let answer = try await ask()
+            guard let http = answer.1 as? HTTPURLResponse, http.statusCode == 429, refusals < 8 else { return answer }
+            let asked = http.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+            let wait = min(300, max(1, asked ?? min(60, 5 * pow(2, Double(refusals)))))
+            refusals += 1
+            pausedUntil = max(pausedUntil, Date().addingTimeInterval(wait))
+            nextTurn = pausedUntil
+            if isLoading { status = "Telegram 限流，\(Int(wait.rounded(.up))) 秒后自动继续，已加载 \(looks.count) 套" }
         }
-        if result.isEmpty, let lastFailure { throw lastFailure }
-        return (result.sorted { $0.date > $1.date }, found.next_offset_id ?? 0)
     }
 
     private func describe(_ error: Error) -> String {
+        if error.localizedDescription.hasPrefix("HTTP 429") { return "Telegram 一直在限流，已加载的都保留着，过几分钟再点刷新。" }
         if error.localizedDescription.hasPrefix("HTTP 401") {
             return kind == .preset ? "其他形象暂时无法访问，请更新 Noomi 后再试。" : "形象接口的 API Key 不对，请检查。"
         }
@@ -858,7 +884,7 @@ final class LookStore {
     }
 
     private func save() {
-        let saved = Saved(looks: looks, activeID: activeID, pickedAt: pickedAt,
+        let saved = Saved(looks: looks, activeID: activeID,
                           lastRefresh: lastRefresh, nextOffset: nextOffset, used: used,
                           favorites: favorites.sorted(), groups: groups, grouping: grouping, names: names)
         if let data = try? JSONEncoder().encode(saved) {

@@ -155,7 +155,7 @@ struct WardrobeSettings: View {
                 .lineLimit(2)
             Spacer()
             if looks.isLoading { ProgressView().controlSize(.small) }
-            if source == .daily, let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
+            if source == .daily, let newest = looks.looks.first, looks.activeID != newest.id || !inUse {
                 Button("换回今日") { choose(newest) }
             }
             Button("刷新", systemImage: "arrow.clockwise") { Task { await looks.refresh() } }
@@ -209,8 +209,8 @@ struct WardrobeSettings: View {
 
     private var status: String {
         if let error = looks.error { return error }
+        if let status = looks.status { return status }
         let note = looks.lastRefresh == nil ? nil : looks.note
-        if source == .daily, looks.pickedAt != nil { return "手动挑选中，有新形象时会自动换上" + (note.map { " · \($0)" } ?? "") }
         if let note { return note }
         guard let date = looks.lastRefresh else { return "点刷新拉取最新形象" }
         let time = date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened,

@@ -266,10 +266,11 @@ private struct WardrobeRoot: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            if source != .local, let error = looks.error, !shown.isEmpty {
-                Text(error)
+            if source != .local, let line = looks.error ?? looks.status, !shown.isEmpty {
+                Text(line)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .monospacedDigit()
+                    .foregroundStyle(looks.error == nil ? Color.secondary : .red)
                     .lineLimit(2)
                     .padding(.bottom, 4)
             }
@@ -320,7 +321,7 @@ private struct WardrobeRoot: View {
                 .frame(minWidth: 8)
                 .help("拖动这里可以移动换装窗口")
             if source != .local {
-                if source == .daily, let newest = looks.looks.first, looks.pickedAt != nil || !inUse {
+                if source == .daily, let newest = looks.looks.first, looks.activeID != newest.id || !inUse {
                     Button("换回今日") { choose(newest) }
                         .fixedSize()
                         .buttonStyle(.plain)
@@ -372,7 +373,7 @@ private struct WardrobeRoot: View {
             Text(looks.error ?? (!state.query.isEmpty && !looks.looks.isEmpty ? "没有名称匹配的形象。"
                  : looks.selectedGroup != nil && !looks.looks.isEmpty ? "这个分组里还没有形象。点形象下面的“查看动作”可以分组。"
                  : favoritesOnly && !looks.looks.isEmpty ? "还没有收藏。点形象右上角的爱心，就会出现在这里。"
-                 : looks.isConfigured ? (looks.isLoading ? "正在拉取形象…" : "还没有形象，点右上角刷新。") : "还没有配置形象接口，请到 设置 → 换装 里填写。"))
+                 : looks.isConfigured ? (looks.isLoading ? looks.status ?? "正在拉取形象…" : "还没有形象，点右上角刷新。") : "还没有配置形象接口，请到 设置 → 换装 里填写。"))
                 .font(.callout)
                 .foregroundStyle(looks.error == nil ? Color.secondary : Color.red)
                 .multilineTextAlignment(.center)

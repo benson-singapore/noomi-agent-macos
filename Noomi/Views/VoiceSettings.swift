@@ -62,8 +62,11 @@ struct VoiceSettings: View {
             Section {
                 Toggle("朗读音效", isOn: $settings.prefs.usesCallSounds)
                 if settings.prefs.usesCallSounds {
-                    Slider(value: $settings.prefs.callSoundVolume, in: 0.2...2, step: 0.2) {
-                        Text("音效音量 \(settings.prefs.callSoundVolume, specifier: "%.1f")×")
+                    Slider(value: $settings.prefs.sceneVolume, in: 0...1) {
+                        Text("环境底噪 \(Int((settings.prefs.sceneVolume * 100).rounded()))%").monospacedDigit()
+                    }
+                    Slider(value: $settings.prefs.effectVolume, in: 0...1) {
+                        Text("点缀音效 \(Int((settings.prefs.effectVolume * 100).rounded()))%").monospacedDigit()
                     }
                     // Turning it on only asks; the answer does the switching.
                     Toggle("包含成人音效", isOn: Binding {
@@ -79,13 +82,16 @@ struct VoiceSettings: View {
                     }
                     Button("试听混音") {
                         model.tts.stop()
-                        model.tts.enqueue("锅里正煎着两个溏心蛋呢，你听。", sound: Task { SoundLibrary.sound("fried_egg") })
+                        let rain = SoundLibrary.sound("rain_drops_window").map { SoundLibrary.Scene(layers: [$0]) }
+                        model.tts.enqueue("外面下着雨呢，雨点一直打在窗上，这就是环境底噪。", scene: rain.map { .enter($0) })
+                        model.tts.enqueue("锅里正煎着两个溏心蛋，你听，这个是点缀音效。", sound: Task { SoundLibrary.sound("fried_egg") })
+                        model.tts.enqueue("", scene: .leave)
                     }
                 }
             } header: {
                 Text("音效")
             } footer: {
-                Text("回复被朗读时（含语音通话），由 AI 判断是否合适：场景底噪（如雨天在家）会跨回复持续，约 2 分钟没说话后淡出；点缀音效从对应分类里挑选，每次会多一次很短的模型请求。")
+                Text("回复被朗读时（含语音通话），由 AI 按当下的处境决定放什么。环境底噪（如雨声、车流）会跨回复持续，约 2 分钟没说话后淡出；点缀音效跟着某一句话响。音量 100% 为素材的最大音量，试听时拖动会立刻生效。")
             }
             Section {
                 HStack {
@@ -104,6 +110,7 @@ struct VoiceSettings: View {
                 loadVoices()
             }
         }
+        .onChange(of: [settings.prefs.sceneVolume, settings.prefs.effectVolume]) { model.tts.updateVolumes() }
         .onChange(of: settings.prefs.usesCallSounds) { _, on in
             if !on { model.tts.leaveScene() }
         }

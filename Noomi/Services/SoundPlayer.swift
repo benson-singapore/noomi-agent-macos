@@ -6,15 +6,25 @@ final class SoundPlayer {
     /// An action no longer than this is left to end by itself, however short the sentence.
     private static let brief: TimeInterval = 1.6
 
-    /// The recordings are about equally loud, so one set of levels, in decibels, does for all.
+    /// From 0 to 1. The recordings are about equally loud, so one level does for all.
+    /// What is playing follows a change at once.
+    var effectVolume = 0.7 {
+        didSet {
+            guard effectVolume != oldValue else { return }
+            current?.player.setVolume(Float(effectVolume), fadeDuration: 0.1)
+        }
+    }
+    var sceneVolume = 0.45 {
+        didSet { beds.forEach { $0.volume = sceneVolume } }
+    }
+
     private struct Mix {
-        let level: Float
         let fadeIn: TimeInterval, fadeOut: TimeInterval
 
         static func of(_ kind: SoundEffect.Kind) -> Mix {
             switch kind {
-            case .action: Mix(level: -9, fadeIn: 0.1, fadeOut: 0.5)
-            case .ambience: Mix(level: -14, fadeIn: 0.4, fadeOut: 1)
+            case .action: Mix(fadeIn: 0.1, fadeOut: 0.5)
+            case .ambience: Mix(fadeIn: 0.4, fadeOut: 1)
             }
         }
     }
@@ -24,26 +34,36 @@ final class SoundPlayer {
     private var leaving: [AVAudioPlayer] = []
 
     /// Where she is: plays under everything else, from one reply to the next.
-    private var bed: SoundBed?
-    var scene: String? { bed?.scene.name }
+    private var beds: [SoundBed] = []
+    private(set) var scene: String?
 
-    /// The same place again goes on undisturbed; another one fades in as the old one fades out.
-    func enter(_ scene: SoundLibrary.Scene, volume: Double) {
-        guard bed?.scene.name != scene.name else { return }
-        leave()
-        bed = SoundBed(scene, volume: volume)
+    /// What is heard in both places goes on undisturbed; the rest fades in and out.
+    func enter(_ scene: SoundLibrary.Scene) {
+        self.scene = scene.name
+        let ids = scene.layers.map(\.id)
+        beds.filter { !ids.contains($0.sound.id) }.forEach { $0.end(fade: 1) }
+        beds = scene.layers.enumerated().map { layer, sound in
+            if let bed = beds.first(where: { $0.sound.id == sound.id }) {
+                bed.move(to: layer)
+                return bed
+            }
+            return SoundBed(sound, layer: layer, volume: sceneVolume)
+        }
     }
 
-    func leave() {
-        bed?.end(fade: 1)
-        bed = nil
+    func leave() { endBeds(fade: 1) }
+
+    private func endBeds(fade: TimeInterval) {
+        beds.forEach { $0.end(fade: fade) }
+        beds = []
+        scene = nil
     }
 
     /// Lower while she speaks.
-    func duck(_ speaking: Bool) { bed?.duck(speaking) }
+    func duck(_ speaking: Bool) { beds.forEach { $0.duck(speaking) } }
 
     /// Starts a sound in place of the one before. The bed goes on underneath.
-    func start(_ sound: SoundEffect, volume: Double) {
+    func start(_ sound: SoundEffect) {
         finish()
         guard let url = sound.url, let player = try? AVAudioPlayer(contentsOf: url) else { return }
         let mix = Mix.of(sound.kind)
@@ -52,7 +72,7 @@ final class SoundPlayer {
         if sound.kind == .ambience { player.numberOfLoops = -1 }
         player.volume = 0
         guard player.play() else { return }
-        player.setVolume(Self.gain(mix.level, volume), fadeDuration: mix.fadeIn)
+        player.setVolume(Float(effectVolume), fadeDuration: mix.fadeIn)
         current = (player, mix, brief)
     }
 
@@ -77,37 +97,35 @@ final class SoundPlayer {
         current = nil
         leaving.forEach { $0.stop() }
         leaving = []
-        bed?.end(fade: 0.2)
-        bed = nil
-    }
-
-    fileprivate static func gain(_ decibels: Float, _ volume: Double) -> Float {
-        min(1, pow(10, decibels / 20) * Float(volume))
+        endBeds(fade: 0.2)
     }
 }
 
-/// The surroundings of one scene. Each recording starts somewhere in its middle and is crossfaded
+/// One recording of her surroundings. It starts somewhere in its middle and is crossfaded
 /// into itself, so that neither the beginning nor the seam is heard again and again.
 private final class SoundBed {
     private static let crossfade: TimeInterval = 1.5
 
-    let scene: SoundLibrary.Scene
-    private let volume: Double
+    let sound: SoundEffect
+    /// The first is the place itself, the others are details in it.
+    private var layer: Int
+    var volume: Double {
+        didSet { if volume != oldValue { player?.setVolume(level, fadeDuration: 0.1) } }
+    }
     private var speaking = true
-    private var loops: [Task<Void, Never>] = []
-    private var playing: [(player: AVAudioPlayer, layer: Int)] = []
+    private var loop: Task<Void, Never>?
+    private var player: AVAudioPlayer?
 
-    init(_ scene: SoundLibrary.Scene, volume: Double) {
-        self.scene = scene
+    init(_ sound: SoundEffect, layer: Int, volume: Double) {
+        self.sound = sound
+        self.layer = layer
         self.volume = volume
-        loops = scene.layers.enumerated().map { layer, sound in
-            Task { [weak self] in
-                var first = true
-                while !Task.isCancelled {
-                    guard let wait = self?.play(sound, layer: layer, first: first) else { return }
-                    first = false
-                    try? await Task.sleep(for: .seconds(wait))
-                }
+        loop = Task { [weak self] in
+            var first = true
+            while !Task.isCancelled {
+                guard let wait = self?.play(first: first) else { return }
+                first = false
+                try? await Task.sleep(for: .seconds(wait))
             }
         }
     }
@@ -115,33 +133,38 @@ private final class SoundBed {
     func duck(_ speaking: Bool) {
         guard speaking != self.speaking else { return }
         self.speaking = speaking
-        for (player, layer) in playing { player.setVolume(level(layer), fadeDuration: 0.6) }
+        player?.setVolume(level, fadeDuration: 0.6)
+    }
+
+    func move(to layer: Int) {
+        guard layer != self.layer else { return }
+        self.layer = layer
+        player?.setVolume(level, fadeDuration: 0.6)
     }
 
     func end(fade: TimeInterval) {
-        loops.forEach { $0.cancel() }
-        playing.forEach { Self.fadeOut($0.player, fade) }
-        playing = []
+        loop?.cancel()
+        if let player { Self.fadeOut(player, fade) }
+        player = nil
     }
 
     /// Starts one round in place of the last, and says how long until the next is due.
-    private func play(_ sound: SoundEffect, layer: Int, first: Bool) -> TimeInterval? {
-        guard let url = sound.url, let player = try? AVAudioPlayer(contentsOf: url) else { return nil }
-        let start = min(sound.start ?? 0, player.duration)
-        let last = player.duration - 3 * Self.crossfade
-        player.currentTime = first && last > start ? .random(in: start...last) : start
-        player.volume = 0
-        guard player.play() else { return nil }
-        player.setVolume(level(layer), fadeDuration: first ? 0.8 : Self.crossfade)
-        playing.filter { $0.layer == layer }.forEach { Self.fadeOut($0.player, Self.crossfade) }
-        playing.removeAll { $0.layer == layer }
-        playing.append((player, layer))
-        return max(1, player.duration - player.currentTime - Self.crossfade)
+    private func play(first: Bool) -> TimeInterval? {
+        guard let url = sound.url, let next = try? AVAudioPlayer(contentsOf: url) else { return nil }
+        let start = min(sound.start ?? 0, next.duration)
+        let last = next.duration - 3 * Self.crossfade
+        next.currentTime = first && last > start ? .random(in: start...last) : start
+        next.volume = 0
+        guard next.play() else { return nil }
+        next.setVolume(level, fadeDuration: first ? 0.8 : Self.crossfade)
+        if let player { Self.fadeOut(player, Self.crossfade) }
+        player = next
+        return max(1, next.duration - next.currentTime - Self.crossfade)
     }
 
-    /// The first layer is the place itself, the second a detail in it.
-    private func level(_ layer: Int) -> Float {
-        SoundPlayer.gain((speaking ? -18 : -15) - (layer == 0 ? 0 : 5), volume)
+    private var level: Float {
+        // A little louder in the pauses, and details a little lower than the place itself.
+        min(1, Float(volume) * (speaking ? 1 : 1.4) * (layer == 0 ? 1 : 0.7))
     }
 
     private static func fadeOut(_ player: AVAudioPlayer, _ fade: TimeInterval) {

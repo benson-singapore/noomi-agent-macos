@@ -20,7 +20,8 @@ struct SentenceSplitter {
     /// Asked for, but its sentence has not come yet.
     private var sound: String?
     private var scene: String?
-    private static let sceneMark = try! NSRegularExpression(pattern: "\u{E000}(none|场景[/／][^\u{E001}]*)\u{E001}", options: .caseInsensitive)
+    /// The word 场景 is easily forgotten; a sound of the other kind always names its shelf.
+    private static let sceneMark = try! NSRegularExpression(pattern: "\u{E000}(none|场景[/／][^\u{E001}]*|[^/／\u{E001}]+)\u{E001}", options: .caseInsensitive)
     /// Stands in for a sound marker, which the parser below would remove along with its place.
     private static let soundMark = try! NSRegularExpression(pattern: "\u{E000}([^\u{E001}]*)\u{E001}")
 

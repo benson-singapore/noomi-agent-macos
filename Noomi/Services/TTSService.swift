@@ -81,6 +81,7 @@ final class TTSService: NSObject {
         self.settings = settings
         super.init()
         synthesizer.delegate = self
+        updateVolumes()
         engine.attach(node)
         engine.attach(rate)
     }
@@ -168,6 +169,7 @@ final class TTSService: NSObject {
 
     private func drain() async {
         sceneEnd?.cancel()
+        updateVolumes()
         while !Task.isCancelled, !queue.isEmpty {
             let sentence = queue.removeFirst()
             activeTag = sentence.tag
@@ -216,9 +218,15 @@ final class TTSService: NSObject {
         engine.stop()
     }
 
+    /// Takes over the levels from the settings, also for what is playing.
+    func updateVolumes() {
+        sounds.sceneVolume = settings.prefs.sceneVolume
+        sounds.effectVolume = settings.prefs.effectVolume
+    }
+
     private func changeScene() {
         switch nextScene {
-        case .enter(let scene): sounds.enter(scene, volume: settings.prefs.callSoundVolume)
+        case .enter(let scene): sounds.enter(scene)
         case .leave: sounds.leave()
         case nil: break
         }
@@ -252,8 +260,10 @@ final class TTSService: NSObject {
         guard let sound, !Task.isCancelled else { return }
         soundTag = activeTag
         soundKind = sound.kind
-        sounds.start(sound, volume: settings.prefs.callSoundVolume)
-        try? await Task.sleep(for: .seconds(min(sound.duration - (sound.start ?? 0), 2.5)))
+        sounds.start(sound)
+        // Surroundings take longer to be recognised than a single action.
+        let longest: TimeInterval = sound.kind == .ambience ? 6 : 2.5
+        try? await Task.sleep(for: .seconds(min(sound.duration - (sound.start ?? 0), longest)))
     }
 
     /// Starts the sentence's sound. Called once the voice is ready, so that it is not heard long before it.
@@ -270,7 +280,7 @@ final class TTSService: NSObject {
             guard sound.kind == .ambience || progress() < 0.6 else { return }
             soundTag = tag
             soundKind = sound.kind
-            sounds.start(sound, volume: settings.prefs.callSoundVolume)
+            sounds.start(sound)
         }
     }
 

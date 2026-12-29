@@ -1,3 +1,4 @@
+import OSLog
 import AppKit
 import Foundation
 import UniformTypeIdentifiers
@@ -139,6 +140,8 @@ final class AppModel {
     private var worker: Task<Void, Never>?
     /// When each sound was last chosen, so the model can be told not to repeat it.
     private var soundsUsed: [String: Date] = [:]
+    /// Where she last said she was. Outlives the sound of it, which fades when nobody talks.
+    private var whereabouts: (scene: String, since: Date)?
     private var lingered = 0
     private let noReply = UUID()
     private var flashTask: Task<Void, Never>?
@@ -328,14 +331,26 @@ final class AppModel {
         Set(soundsUsed.filter { Date().timeIntervalSince($0.value) < 300 }.keys)
     }
 
+    /// Still likely to be true: she has not been heard from anywhere else within the hour.
+    private var lastScene: String? {
+        whereabouts.flatMap { Date().timeIntervalSince($0.since) < 3600 ? $0.scene : nil }
+    }
+
+    private static let soundLog = Logger(subsystem: "com.benson.noomi.macos", category: "sound")
+
     /// Shows the model the one shelf it asked for. Nil when nothing there fits, or it takes too long.
     private func pickSound(_ wish: SoundLibrary.Wish, for sentence: String) async -> SoundEffect? {
+        let began = Date()
         var found = wish.shelf.sounds.first { $0.name == wish.words }
         if found == nil {
-            let question = SoundLibrary.question(wish, sentence: sentence, recent: recentSounds)
-            guard let reply = try? await ask(question, persona: "", sessionID: "noomi-tools", timeout: 8) else { return nil }
+            let question = SoundLibrary.question(wish, sentence: sentence, place: lastScene, recent: recentSounds)
+            guard let reply = try? await ask(question, persona: "", sessionID: "noomi-tools", timeout: 8) else {
+                Self.soundLog.notice("pick failed: \(wish.words, privacy: .public) after \(Date().timeIntervalSince(began))s")
+                return nil
+            }
             found = SoundLibrary.answer(reply, to: wish)
         }
+        Self.soundLog.notice("picked \(found?.id ?? "nothing", privacy: .public) for \(wish.words, privacy: .public) in \(Date().timeIntervalSince(began))s")
         if let found { soundsUsed[found.id] = Date() }
         return found
     }
@@ -352,19 +367,22 @@ final class AppModel {
         let autoSpeak = speaksReplies
         let shelves = autoSpeak && settings.prefs.usesCallSounds
             ? SoundLibrary.shelves(adult: settings.prefs.usesAdultSounds) : []
-        let scenes = shelves.isEmpty ? [] : SoundLibrary.scenes(inCall: call.isActive)
-        var soundsLeft = SoundLibrary.limit
+        let surroundings = shelves.isEmpty ? [] : SoundLibrary.surroundings(inCall: call.isActive)
         var lastSpoken = ""
         /// Picked while the voice is being made, so nothing waits for it.
         func pick(_ marker: String?) -> Task<SoundEffect?, Never>? {
-            guard soundsLeft > 0, let wish = marker.flatMap({ SoundLibrary.wish($0, in: shelves) }) else { return nil }
-            soundsLeft -= 1
+            guard let wish = marker.flatMap({ SoundLibrary.wish($0, in: shelves) }) else { return nil }
             let sentence = lastSpoken
             return Task { await pickSound(wish, for: sentence) }
         }
         func speak(_ sentence: SpokenSentence) {
             if !sentence.text.isEmpty { lastSpoken = sentence.text }
-            let scene = sentence.scene.flatMap { SoundLibrary.change($0, in: scenes) }
+            let scene = sentence.scene.flatMap { SoundLibrary.change($0, in: surroundings) }
+            switch scene {
+            case .enter(let place): whereabouts = (place.name, Date())
+            case .leave: whereabouts = nil
+            case nil: break
+            }
             let sound = pick(sentence.sound), after = pick(sentence.after)
             if !sentence.text.isEmpty { tts.enqueue(sentence.text, tag: id, sound: sound, scene: scene) }
             if after != nil || sentence.text.isEmpty && scene != nil {
@@ -398,7 +416,8 @@ final class AppModel {
             }
             if !shelves.isEmpty {
                 let recent = SoundLibrary.all.filter { recentSounds.contains($0.id) }
-                persona += "\n\n" + SoundLibrary.instructions(shelves, scenes: scenes, current: tts.scene, recent: recent)
+                persona += "\n\n" + SoundLibrary.instructions(shelves, surroundings: surroundings, current: tts.scene,
+                                                              last: lastScene, recent: recent)
             }
             for try await event in client.stream(messages: messages, persona: persona,
                                                  sessionID: session.remoteID) {
@@ -426,6 +445,11 @@ final class AppModel {
             if Task.isCancelled { return }
             if answer.isEmpty { throw ServiceError(message: "模型没有返回内容") }
             if autoSpeak, let rest = splitter.flush() { speak(rest) }
+            if !shelves.isEmpty {
+                let markers = AIActions.sound.matches(in: answer, range: NSRange(answer.startIndex..., in: answer))
+                    .compactMap { Range($0.range, in: answer).map { String(answer[$0]) } }
+                Self.soundLog.notice("markers: \(markers.joined(separator: " "), privacy: .public)")
+            }
             let parsed = MediaParser.parse(answer, final: true)
             let requests = AIActions.extract(answer)
             var (actions, notes) = settings.prefs.aiActions ? perform(requests) : ([], [])

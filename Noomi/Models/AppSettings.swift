@@ -209,7 +209,10 @@ struct Preferences: Codable {
     /// Sounds the model picks to go with her voice, and how loud they are.
     /// Optional so that older backups still import.
     var callSounds: Bool?
+    /// Before there were two of them; still the starting point for both.
     var soundVolume: Double?
+    var bedVolume: Double?
+    var accentVolume: Double?
     /// Adult sounds may be picked too. Off until the user has confirmed being 18 or older.
     var adultSounds: Bool?
     var openAITTSURL = "http://127.0.0.1:61610/v1"
@@ -246,9 +249,16 @@ struct Preferences: Codable {
         set { adultSounds = newValue }
     }
 
-    var callSoundVolume: Double {
-        get { soundVolume ?? 1 }
-        set { soundVolume = newValue }
+    /// Her surroundings, from 0 to 1, the recording's own level.
+    var sceneVolume: Double {
+        get { bedVolume ?? min(1, 0.45 * (soundVolume ?? 1)) }
+        set { bedVolume = newValue }
+    }
+
+    /// Single sounds, on the same scale.
+    var effectVolume: Double {
+        get { accentVolume ?? min(1, 0.7 * (soundVolume ?? 1)) }
+        set { accentVolume = newValue }
     }
 
     var usesDailyLooks: Bool { dailyLooksEnabled == true }

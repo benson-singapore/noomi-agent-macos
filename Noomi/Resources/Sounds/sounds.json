@@ -283,11 +283,11 @@
       "kind": "ambience",
       "vocal": false,
       "file": "sfx_microwave_run.m4a",
-      "duration": 15.7,
+      "duration": 5.9,
       "license": "CC0",
       "author": "Joseph Sardin / BigSoundBank",
       "source": "https://bigsoundbank.com/search?CatID=&q=2376",
-      "digest": "c99affa2438e7094e8562efeecbc4fef92b41f48b2b2485a2892db28e298d4e2"
+      "digest": "1c58621dea3924ed735b3322444cd42376cded3b1cab069e89d8fb4e459da815"
     },
     {
       "id": "plates_stack",

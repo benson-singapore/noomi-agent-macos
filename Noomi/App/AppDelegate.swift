@@ -63,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         observeChatKey(chatKey)
         observeFullScreenKey()
         observeWardrobeKey()
+        let previewKey = prefs.previewShortcut
+        observePreviewKey(hotKeys.add(keyCode: previewKey.code, modifiers: previewKey.modifiers) { [weak widget] in
+            widget?.preview.toggle()
+        })
         observeWebKeys()
         let interruptKey = hotKeys.add(keyCode: Int(kVK_ANSI_S), modifiers: Int(controlKey | optionKey)) { [model] in
             model.call.interrupt()
@@ -119,6 +123,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observeWardrobeKey() }
+        }
+    }
+
+    private func observePreviewKey(_ token: UInt32) {
+        withObservationTracking {
+            let key = model.settings.prefs.previewShortcut
+            hotKeys.rebind(token, keyCode: key.code, modifiers: key.modifiers)
+            let ok = hotKeys.setEnabled(key.enabled, [token])
+            DispatchQueue.main.async { [model] in
+                if model.previewKeyConflict == ok { model.previewKeyConflict = !ok }
+            }
+        } onChange: {
+            Task { @MainActor [weak self] in self?.observePreviewKey(token) }
         }
     }
 

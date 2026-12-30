@@ -98,6 +98,8 @@ final class AppModel {
     var fullScreenKeyConflict = false
     /// The wardrobe shortcut was refused by the system.
     var wardrobeKeyConflict = false
+    /// The same for the preview of her actions.
+    var previewKeyConflict = false
     /// Web panel shortcuts the system refused.
     var webHotKeyConflicts: Set<UUID> = []
     /// Opens a web panel page; set by the widget so the settings can offer a preview.
@@ -233,6 +235,8 @@ final class AppModel {
         }
     }
 
+    private let fits = PictureFits()
+
     /// The store whose look she is wearing; nil while it is a local outfit.
     var wornLooks: LookStore? {
         switch settings.prefs.outfitID {
@@ -247,10 +251,36 @@ final class AppModel {
         let slot = LookSlot(mood: mood)
         if let store = wornLooks {
             let pick = settings.prefs.clipMode == .random ? store.randomClip() : store.clip(for: slot)
-            if let pick { return (pick.url, pick.framing, store.headers(for: pick.url), true) }
+            if let pick { return (pick.url, fits[fitID(of: store)].applied(to: pick.framing), store.headers(for: pick.url), true) }
         }
         let outfit = avatars.outfit(settings.prefs.outfitID)
-        return (avatars.media(for: outfit, slot: slot, speaking: mood == .speaking), outfit.framing, [:], nil)
+        return (avatars.media(for: outfit, slot: slot, speaking: mood == .speaking),
+                fits[outfit.id].applied(to: outfit.framing), [:], nil)
+    }
+
+    /// Every action of what she wears, for the large preview.
+    var previewClips: [PreviewClip] {
+        var clips = wornLooks?.previewClips ?? []
+        if clips.isEmpty { clips = avatars.previewClips(of: avatars.outfit(settings.prefs.outfitID)) }
+        let fit = pictureFit
+        for index in clips.indices { clips[index].framing = fit.applied(to: clips[index].framing) }
+        return clips
+    }
+
+    /// How the picture of what she wears sits in its circle, on the desktop as in the preview.
+    var pictureFit: PictureFit {
+        get { fits[wornFitID] }
+        set { fits[wornFitID] = newValue }
+    }
+
+    func adoptOldFit() { fits.adoptOldSetting(for: wornFitID) }
+
+    private func fitID(of store: LookStore) -> String { "\(store.kind)-\(store.activeID ?? 0)" }
+
+    /// A look without clips leaves the local outfit on.
+    private var wornFitID: String {
+        if let store = wornLooks, !store.readyURLs.isEmpty { return fitID(of: store) }
+        return avatars.outfit(settings.prefs.outfitID).id
     }
 
     var mood: Mood {
@@ -1034,6 +1064,7 @@ final class AppModel {
     /// Keeps the character from repeating one clip: a situation that ends hands over to the next
     /// clip made for it, and in random mode a new clip comes up every so often.
     private func rotateClips() {
+        prepareClips()
         let slot = LookSlot(mood: mood)
         if slot != lastSlot {
             wornLooks?.advance(lastSlot)
@@ -1057,6 +1088,13 @@ final class AppModel {
             if settings.prefs.clipMode == .random { wornLooks?.rotateRandom() }
         }
         if settings.prefs.clipMode == .smart { tagClipsIfNeeded() }
+    }
+
+    /// Has all clips of what she wears on disk and opened, before any of them is needed.
+    private func prepareClips() {
+        wornLooks?.fillMissing()
+        let worn = wornLooks?.readyURLs ?? []
+        ClipCache.keep(worn.isEmpty ? avatars.mediaURLs(of: avatars.outfit(settings.prefs.outfitID)) : worn)
     }
 
     /// Asks the model once per look which of its clips suit which situation, going by their names.

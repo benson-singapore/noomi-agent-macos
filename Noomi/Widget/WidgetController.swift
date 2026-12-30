@@ -23,6 +23,7 @@ final class WidgetController: NSObject {
     private var keyMonitor: Any?
     let web: WebPanelController
     let wardrobe: WardrobePanelController
+    let preview: PreviewPanelController
     private var lastBody = NSRect.zero
     private var lastScreen = NSRect.zero
     private var panelExpanded = false
@@ -52,6 +53,7 @@ final class WidgetController: NSObject {
         self.hotKeys = hotKeys
         web = WebPanelController(model: model)
         wardrobe = WardrobePanelController(model: model)
+        preview = PreviewPanelController(model: model)
         // The primary display, not whichever one happens to have keyboard focus.
         let screen = NSScreen.screens.first?.visibleFrame ?? .zero
         let saved = UserDefaults.standard.string(forKey: "widgetAnchor").map(NSPointFromString)
@@ -353,6 +355,7 @@ final class WidgetController: NSObject {
             captionPanel.level = level
             web.set(level: level)
             wardrobe.set(level: level)
+            preview.set(level: level)
             // Over a full-screen app she steps out of sight, when asked to.
             let covered = model.coveredByFullScreen
             avatarPanel.covered = covered
@@ -385,12 +388,12 @@ final class WidgetController: NSObject {
     private func registerPointerKeys() {
         let steps: [(Int, Int, () -> Void)] = [
             (kVK_ANSI_Comma, cmdKey, { [weak self] in self?.windows.showSettings() }),
-            (kVK_ANSI_Equal, cmdKey, { [weak self] in self?.zoom(0.1) }),
-            (kVK_ANSI_Equal, cmdKey | shiftKey, { [weak self] in self?.zoom(0.1) }),
-            (kVK_ANSI_KeypadPlus, cmdKey, { [weak self] in self?.zoom(0.1) }),
-            (kVK_ANSI_Minus, cmdKey, { [weak self] in self?.zoom(-0.1) }),
-            (kVK_ANSI_KeypadMinus, cmdKey, { [weak self] in self?.zoom(-0.1) }),
-            (kVK_ANSI_0, cmdKey, { [weak self] in self?.model.settings.setScale(1) }),
+            (kVK_ANSI_Equal, cmdKey, { [weak self] in self?.zoomKey(0.1) }),
+            (kVK_ANSI_Equal, cmdKey | shiftKey, { [weak self] in self?.zoomKey(0.1) }),
+            (kVK_ANSI_KeypadPlus, cmdKey, { [weak self] in self?.zoomKey(0.1) }),
+            (kVK_ANSI_Minus, cmdKey, { [weak self] in self?.zoomKey(-0.1) }),
+            (kVK_ANSI_KeypadMinus, cmdKey, { [weak self] in self?.zoomKey(-0.1) }),
+            (kVK_ANSI_0, cmdKey, { [weak self] in self?.zoomKey(nil) }),
         ]
         pointerKeys = steps.map { hotKeys.add(keyCode: $0.0, modifiers: $0.1, action: $0.2) }
         trackPointer()
@@ -528,6 +531,17 @@ final class WidgetController: NSObject {
         model.settings.setScale(model.settings.prefs.scale + step)
     }
 
+    /// ⌘+ ⌘- ⌘0 (`nil`): for the picture in the large preview while that is open, else for the widget.
+    private func zoomKey(_ step: Double?) {
+        if preview.isOpen {
+            preview.zoom(step)
+        } else if let step {
+            zoom(step)
+        } else {
+            model.settings.setScale(1)
+        }
+    }
+
     private func handleKey(_ event: NSEvent) -> Bool {
         // Esc folds the input away wherever the keyboard focus is inside it.
         if event.window === chatPanel, event.keyCode == 53 {
@@ -545,9 +559,9 @@ final class WidgetController: NSObject {
         // Any window of ours: the panels, and the settings and history windows.
         guard event.window != nil, event.modifierFlags.contains(.command) else { return false }
         switch event.charactersIgnoringModifiers {
-        case "=", "+": zoom(0.1)
-        case "-": zoom(-0.1)
-        case "0": model.settings.setScale(1)
+        case "=", "+": zoomKey(0.1)
+        case "-": zoomKey(-0.1)
+        case "0": zoomKey(nil)
         case ",": windows.showSettings()
         default: return false
         }
@@ -606,6 +620,7 @@ final class WidgetController: NSObject {
             ActionMenuItem(style.title, on: prefs.style == style) { [model] in model.settings.prefs.style = style }
         })
         menu.addItem(ActionMenuItem("快速换装") { [weak self] in self?.wardrobe.open() })
+        menu.addItem(ActionMenuItem("表情预览") { [weak self] in self?.preview.open() })
         if model.avatars.outfits.count > 1 {
             submenu("本地形象", model.avatars.outfits.map { outfit in
                 ActionMenuItem(outfit.name, on: prefs.outfitID == outfit.id) { [model] in

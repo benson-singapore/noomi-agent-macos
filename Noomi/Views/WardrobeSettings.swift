@@ -114,6 +114,23 @@ struct WardrobeSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+        HStack {
+            Toggle("快捷键表情预览", isOn: $settings.prefs.previewShortcut.enabled)
+            Spacer()
+            if settings.prefs.previewShortcut.enabled {
+                ShortcutRecorder(code: $settings.prefs.previewShortcut.code, modifiers: $settings.prefs.previewShortcut.modifiers,
+                                 label: $settings.prefs.previewShortcut.label)
+                Button("恢复默认") { settings.prefs.previewKey = nil }
+            }
+        }
+        if settings.prefs.previewShortcut.enabled {
+            if model.previewKeyConflict {
+                Text("这个组合已被别的程序占用，请换一个。").font(.caption).foregroundStyle(.red)
+            } else {
+                Text("按下后在屏幕正中间用大圆圈预览当前形象的动作，← → 切换；点动作名会在底部排出所有动作的动态画面，可以左右拖动、点选；拖动边缘调整圆圈大小，拖动中间移动圆圈。↑ ↓ 或滚动移动画面，⌘+ ⌘- 或双指捏合缩放画面，⌘0 恢复默认，桌面上的她会同步，每套形象分别记住；也可以点圆圈里的调节按钮用滑块调；点空白处或按 Esc 收起。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
         Divider().padding(.vertical, 4)
     }
 

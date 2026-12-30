@@ -176,6 +176,8 @@ struct Preferences: Codable {
     var wardrobeKeyCode: Int = kVK_ANSI_B
     var wardrobeKeyModifiers: Int = controlKey
     var wardrobeKeyLabel = "⌃B"
+    /// Opens the large preview of her actions. Optional so that older backups still import.
+    var previewKey: KeyChoice?
 
     var llmKind = LLMKind.openAI
     var llmBaseURL = "http://127.0.0.1:8642"
@@ -223,6 +225,21 @@ struct Preferences: Codable {
 
     var outfitID = Outfit.builtInID
     var looksURL = ""
+
+    /// A shortcut that can be changed or switched off.
+    struct KeyChoice: Codable, Equatable {
+        var enabled = true
+        var code: Int
+        var modifiers: Int
+        var label: String
+
+        static let preview = KeyChoice(code: kVK_ANSI_V, modifiers: controlKey, label: "⌃V")
+    }
+
+    var previewShortcut: KeyChoice {
+        get { previewKey ?? .preview }
+        set { previewKey = newValue }
+    }
 
     var cardPosition: CardPlacement {
         get { cardPlacement ?? .pointer }

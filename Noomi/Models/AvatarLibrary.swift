@@ -169,6 +169,27 @@ final class AvatarLibrary {
         return pool.first?.url ?? coverURL(outfit)
     }
 
+    /// The outfit's standby, speaking and action media, each file once.
+    func previewClips(of outfit: Outfit) -> [PreviewClip] {
+        var files = outfit.actions.map { (file: $0.file, title: $0.name) }
+        func add(_ file: String?, _ title: String, at index: Int) {
+            if let file, !files.contains(where: { $0.file == file }) { files.insert((file, title), at: index) }
+        }
+        add(outfit.speakingFile, "说话", at: 0)
+        add(outfit.idleFile, "待机", at: 0)
+        return files.compactMap { entry in
+            mediaFileURL(entry.file, for: outfit).map {
+                PreviewClip(id: entry.file, title: entry.title, url: $0, framing: outfit.framing)
+            }
+        }
+    }
+
+    /// Everything an outfit may play, for opening it ahead of time.
+    func mediaURLs(of outfit: Outfit) -> [URL] {
+        ([outfit.idleFile, outfit.speakingFile].compactMap { $0 } + outfit.actions.map(\.file))
+            .compactMap { mediaFileURL($0, for: outfit) }
+    }
+
     /// A situation is over: next time it comes up, show another clip.
     func advance(_ slot: LookSlot) {
         rotation[slot, default: 0] += 1

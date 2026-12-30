@@ -479,10 +479,55 @@ final class LookStore {
         return audienceOptions.isEmpty || lastRefresh.map { Date().timeIntervalSince($0) >= 45 * 60 } != false
     }
 
-    /// The active look's clips: the copy on disk, or the web address while that is still missing.
+    /// The active look's clips that are on disk, so changing between them never waits for the network.
+    /// Only while there are none at all are they streamed.
     private var ready: [LookClip] {
+        _ = mediaVersion
         guard let look = active else { return [] }
-        return clips(look)
+        let all = clips(look)
+        // A clip that was replaced on the server plays in its old version until the new one is here.
+        let local = all.compactMap { clip in
+            clip.url.isFileURL ? clip : oldVersions(look.id, clip.video).first.map { LookClip(video: clip.video, url: $0) }
+        }
+        return local.isEmpty ? all : local
+    }
+
+    /// The worn look's clips, for looking through them.
+    var previewClips: [PreviewClip] {
+        ready.map { clip in
+            PreviewClip(id: String(clip.id), title: clip.video.label, url: clip.url,
+                        framing: clip.video.framing(for: clip.video.slots.first ?? .idle),
+                        headers: headers(for: clip.url), isVideo: true)
+        }
+    }
+
+    /// Where the active look's clips are, for opening them ahead of time.
+    var readyURLs: [URL] { ready.map(\.url) }
+
+    /// Moves on when files on disk have changed, which observers cannot see by themselves.
+    private var mediaVersion = 0
+    @ObservationIgnored private var nextFill = Date.distantPast
+    @ObservationIgnored private var fillWait: TimeInterval = 60
+    @ObservationIgnored private var filledID: Int?
+
+    /// Fetches the worn look's clips that are still missing, after a failed download for instance.
+    func fillMissing() {
+        if filledID != activeID {
+            filledID = activeID
+            fillWait = 60
+            nextFill = .distantPast
+        }
+        guard Date() >= nextFill, isEnabled, isConfigured, sync == nil, downloadingID == nil,
+              let look = active, missingCount(look) > 0 else { return }
+        // A clip that is gone for good is asked for less and less often.
+        nextFill = Date().addingTimeInterval(fillWait)
+        fillWait = min(3600, fillWait * 2)
+        Task {
+            // Another look may have been picked in the meantime.
+            guard downloadingID == nil, activeID == look.id else { return }
+            // The addresses may have expired; refreshing brings new ones and fetches what is missing.
+            if kind == .daily, needsRefresh { await refresh() } else { await activate(look) }
+        }
     }
 
     var hasClips: Bool { !ready.isEmpty }
@@ -717,6 +762,7 @@ final class LookStore {
             return
         }
         activeID = look.id
+        mediaVersion += 1
         for clip in look.clips ?? [] where FileManager.default.fileExists(atPath: videoFile(look.id, clip).path) {
             oldVersions(look.id, clip).forEach { try? FileManager.default.removeItem(at: $0) }
         }

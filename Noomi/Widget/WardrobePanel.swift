@@ -283,7 +283,7 @@ private struct WardrobeRoot: View {
         .background { Color.clear.glassEffect(.regular, in: .rect(cornerRadius: radius)) }
         .clipShape(.rect(cornerRadius: radius))
         .task(id: state.visible ? source : .local) {
-            if state.visible, source != .local, looks.isConfigured, looks.looks.isEmpty { await looks.refresh() }
+            if state.visible, source != .local, looks.refreshesOnOpen { await looks.refresh() }
         }
         .task(id: state.visible ? looks.looks.map(\.id) : []) {
             if state.visible { await model.nameLooks() }
@@ -312,6 +312,7 @@ private struct WardrobeRoot: View {
                 FavoritesTabs(favoritesOnly: Binding(get: { favoritesOnly },
                                                      set: { model.settings.prefs.wardrobeFavoritesOnly = $0 }),
                               count: looks.favoriteCount, glass: true)
+                if source == .daily { AudienceFilter(store: looks) }
                 GroupFilter(store: looks, group: Binding(get: { looks.selectedGroup },
                                                          set: { looks.selectedGroup = $0 }), glass: true)
                 searchField
@@ -321,7 +322,7 @@ private struct WardrobeRoot: View {
                 .frame(minWidth: 8)
                 .help("拖动这里可以移动换装窗口")
             if source != .local {
-                if source == .daily, let newest = looks.looks.first, looks.activeID != newest.id || !inUse {
+                if source == .daily, let newest = looks.visibleLooks.first, looks.activeID != newest.id || !inUse {
                     Button("换回今日") { choose(newest) }
                         .fixedSize()
                         .buttonStyle(.plain)
@@ -370,10 +371,10 @@ private struct WardrobeRoot: View {
 
     private var empty: some View {
         VStack(spacing: 8) {
-            Text(looks.error ?? (!state.query.isEmpty && !looks.looks.isEmpty ? "没有名称匹配的形象。"
-                 : looks.selectedGroup != nil && !looks.looks.isEmpty ? "这个分组里还没有形象。点形象下面的“查看动作”可以分组。"
-                 : favoritesOnly && !looks.looks.isEmpty ? "还没有收藏。点形象右上角的爱心，就会出现在这里。"
-                 : looks.isConfigured ? (looks.isLoading ? looks.status ?? "正在拉取形象…" : "还没有形象，点右上角刷新。") : "还没有配置形象接口，请到 设置 → 换装 里填写。"))
+            Text(looks.error ?? (!state.query.isEmpty && !looks.visibleLooks.isEmpty ? "没有名称匹配的形象。"
+                 : looks.selectedGroup != nil && !looks.visibleLooks.isEmpty ? "这个分组里还没有形象。"
+                 : favoritesOnly && !looks.visibleLooks.isEmpty ? "还没有收藏。点形象右上角的爱心，就会出现在这里。"
+                 : looks.isConfigured ? (looks.isLoading ? looks.status ?? "正在拉取形象…" : "当前分级没有可播放的形象。") : "还没有配置形象接口，请到 设置 → 换装 里填写。"))
                 .font(.callout)
                 .foregroundStyle(looks.error == nil ? Color.secondary : Color.red)
                 .multilineTextAlignment(.center)
@@ -476,7 +477,7 @@ private struct WardrobeCard: View {
                     .overlay { Circle().stroke(selected ? Color.pink : .clear, lineWidth: 3).padding(-4) }
                     .scaleEffect(hovering ? 1.07 : 1)
                     .shadow(color: .black.opacity(0.18), radius: hovering ? 6 : 3, y: 2)
-                Text(look.id == store.looks.first?.id ? "\(store.name(look)) · 最新" : store.name(look))
+                Text(look.id == store.visibleLooks.first?.id ? "\(store.name(look)) · 最新" : store.name(look))
                     .font(.caption)
                     .foregroundStyle(selected ? Color.pink : .primary)
                     .lineLimit(1)
@@ -489,8 +490,9 @@ private struct WardrobeCard: View {
         .onHover { hovering = $0 }
         .animation(.spring(response: 0.25, dampingFraction: 0.7), value: hovering)
         .help(look.summary)
-        .task(id: look) {
-            image = await store.portrait(look)
+        .task(id: CoverKey(look: look, version: store.coverVersion)) {
+            // The one shown stays until the new one is here.
+            if let latest = await store.portrait(look) { image = latest }
         }
     }
 }

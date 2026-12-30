@@ -296,7 +296,7 @@ final class AppSettings {
     }
 
     var looksAPIKey: String {
-        didSet { KeychainStore.set(looksAPIKey, account: "looks") }
+        didSet { KeychainStore.set(looksAPIKey, account: "daily-feed-token") }
     }
 
     /// The pages for the web panel. They live in the Keychain as a whole, because
@@ -314,7 +314,7 @@ final class AppSettings {
         webPanels = Self.loadWebPanels()
         llmAPIKey = KeychainStore.get(account: "llm")
         ttsAPIKey = KeychainStore.get(account: "tts")
-        looksAPIKey = KeychainStore.get(account: "looks")
+        looksAPIKey = KeychainStore.get(account: "daily-feed-token")
         importLooksKey()
         importWebPanelSeed()
     }
@@ -356,7 +356,7 @@ final class AppSettings {
         guard let seed = UserDefaults.standard.string(forKey: "looksAPIKeySeed") else { return }
         UserDefaults.standard.removeObject(forKey: "looksAPIKeySeed")
         looksAPIKey = seed
-        KeychainStore.set(seed, account: "looks")
+        KeychainStore.set(seed, account: "daily-feed-token")
         prefs.dailyLooksEnabled = true
         prefs.outfitID = Outfit.dailyID
         save()

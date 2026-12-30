@@ -107,6 +107,31 @@ struct FavoritesTabs: View {
     }
 }
 
+struct AudienceFilter: View {
+    let store: LookStore
+
+    var body: some View {
+        Menu {
+            Picker("年龄分级", selection: Binding(get: { store.audience }, set: { value in
+                Task { await store.selectAudience(value) }
+            })) {
+                ForEach(store.audienceOptions) { option in
+                    Text(option.label).tag(option.value)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            Text(store.audienceOptions.first { $0.value == store.audience }?.label ?? "分级")
+                .font(.system(size: 12))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("年龄分级")
+        .disabled(store.isLoading || store.audienceOptions.isEmpty)
+    }
+}
+
 /// Picks which group the list shows, and opens the group editor.
 struct GroupFilter: View {
     let store: LookStore
@@ -122,8 +147,10 @@ struct GroupFilter: View {
             }
             .pickerStyle(.inline)
             .labelsHidden()
-            Divider()
-            Button("管理分组…") { managing = true }
+            if store.kind == .preset {
+                Divider()
+                Button("管理分组…") { managing = true }
+            }
         } label: {
             Label(group ?? "分组", systemImage: "folder").font(.system(size: 12))
         }
@@ -196,6 +223,12 @@ struct SourceTabs: View {
     }
 }
 
+/// When a card has to load its cover again.
+struct CoverKey: Equatable {
+    var look: Look
+    var version: Int
+}
+
 struct LookCard: View {
     let store: LookStore
     let look: Look
@@ -223,7 +256,7 @@ struct LookCard: View {
     }
 
     private var card: some View {
-        AvatarCard(title: look.id == store.looks.first?.id ? "\(store.name(look)) · 最新" : store.name(look),
+        AvatarCard(title: look.id == store.visibleLooks.first?.id ? "\(store.name(look)) · 最新" : store.name(look),
                    selected: selected, action: pick) {
             Color.white
                 .overlay {
@@ -238,8 +271,9 @@ struct LookCard: View {
                 }
         }
         .help(look.summary)
-        .task(id: look) {
-            image = await store.portrait(look)
+        .task(id: CoverKey(look: look, version: store.coverVersion)) {
+            // The one shown stays until the new one is here.
+            if let latest = await store.portrait(look) { image = latest }
         }
     }
 }
@@ -292,14 +326,22 @@ struct LookVideos: View {
                 .help("让 AI 重新判断每段视频适合什么场景，每段最多两个")
             }
             HStack {
-                Picker("分组", selection: Binding(get: { store.grouping[look.id] },
-                                                 set: { store.setGroup($0, of: look) })) {
-                    Text("未分组").tag(String?.none)
-                    ForEach(store.groups, id: \.self) { Text($0).tag(Optional($0)) }
+                if store.kind == .daily {
+                    if let tags = look.feedTags, !tags.isEmpty {
+                        Text(tags.joined(separator: " · "))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                } else {
+                    Picker("分组", selection: Binding(get: { store.grouping[look.id] },
+                                                     set: { store.setGroup($0, of: look) })) {
+                        Text("未分组").tag(String?.none)
+                        ForEach(store.groups, id: \.self) { Text($0).tag(Optional($0)) }
+                    }
+                    .fixedSize()
+                    Button("管理分组…") { managingGroups = true }
+                        .padding(.trailing, 8)
                 }
-                .fixedSize()
-                Button("管理分组…") { managingGroups = true }
-                    .padding(.trailing, 8)
                 framingControls
             }
             .sheet(isPresented: $managingGroups) { GroupEditor(store: store) }

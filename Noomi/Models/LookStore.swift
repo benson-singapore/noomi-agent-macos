@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import Observation
 
@@ -224,8 +225,12 @@ struct Look: Codable, Identifiable, Equatable {
     var clips: [LookVideo]?
     /// The situations of the clips were worked out by the model, not just from their names.
     var tagged: Bool?
+    var feedTitle: String?
+    var feedTags: [String]?
+    var feedAudience: String?
 
     var title: String {
+        if let feedTitle, !feedTitle.isEmpty { return feedTitle }
         if let day = text.firstMatch(of: /#(\d{1,2}月\d{1,2}日)/) { return String(day.1) }
         return date.formatted(.dateTime.month().day().locale(Locale(identifier: "zh_CN")))
     }
@@ -264,10 +269,7 @@ private enum PresetGateway {
     static let apiKey = "tgk_E5PBigelAVJrnmHpe5K-0E7RBMBhiAETzNVuccAZmyw"
 }
 
-/// Loads looks from a Telegram gateway and keeps the chosen one on disk. One store is for the user's
-/// own daily looks, one for the presets; they share the protocol and nothing else.
-/// Nothing is fetched on a schedule: `refresh()` pulls the lot. A new daily look takes over from a
-/// hand-picked one; a preset is only changed by the user.
+/// Loads daily expressions or preset looks and keeps the chosen one on disk.
 @Observable
 final class LookStore {
     enum Kind { case daily, preset }
@@ -319,6 +321,33 @@ final class LookStore {
     /// Short names the model made up from the captions.
     private(set) var names: [Int: String] = [:]
 
+    struct AudienceOption: Codable, Identifiable {
+        let value: String
+        let label: String
+        let `default`: Bool
+        var id: String { value }
+    }
+
+    private(set) var audienceOptions: [AudienceOption] = []
+    private(set) var audience = "normal"
+
+    /// Daily looks are always listed as the server has them now. What is saved of them only keeps the
+    /// worn look playing and the user's own settings, so it is not shown before the first answer.
+    private var hasAnswer = false
+    /// Moves on with every answer from the server, so that covers are fetched again.
+    private(set) var coverVersion = 0
+
+    var visibleLooks: [Look] {
+        if kind == .daily, !hasAnswer { return [] }
+        guard kind == .daily, audience != "all" else { return looks }
+        return looks.filter { ($0.feedAudience ?? "normal") == audience }
+    }
+
+    func selectAudience(_ value: String) async {
+        guard kind == .daily, value != audience, audienceOptions.contains(where: { $0.value == value }) else { return }
+        await load(from: nil, audience: value)
+    }
+
     private struct Saved: Codable {
         var looks: [Look]
         var activeID: Int?
@@ -330,13 +359,17 @@ final class LookStore {
         var groups: [String]?
         var grouping: [Int: String]?
         var names: [Int: String]?
+        var audience: String?
+        var audienceOptions: [AudienceOption]?
     }
 
     init(settings: AppSettings, kind: Kind = .daily) {
         self.settings = settings
         self.kind = kind
-        folder = AppPaths.support.appendingPathComponent(kind == .daily ? "looks" : "presets", isDirectory: true)
-        groups = kind == .daily ? ["居家服", "泳装", "办公室", "外套"] : []
+        folder = AppPaths.support.appendingPathComponent(kind == .daily ? "daily-expressions" : "presets", isDirectory: true)
+        groups = []
+        // Earlier versions kept the daily covers on disk.
+        if kind == .daily { try? FileManager.default.removeItem(at: folder.appendingPathComponent("covers")) }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         if let data = try? Data(contentsOf: indexURL), let saved = try? JSONDecoder().decode(Saved.self, from: data) {
             looks = saved.looks.filter { $0.clips != nil }
@@ -348,6 +381,8 @@ final class LookStore {
             groups = saved.groups ?? groups
             grouping = saved.grouping ?? [:]
             names = saved.names ?? [:]
+            audience = saved.audience ?? "normal"
+            audienceOptions = saved.audienceOptions ?? []
             if looks.count != saved.looks.count {
                 // An older format: start over from the newest page.
                 nextOffset = 0
@@ -365,13 +400,16 @@ final class LookStore {
 
     /// The looks to list: all of them, or only the hearted ones, or only one group.
     func listed(favoritesOnly: Bool, group: String?) -> [Look] {
-        looks.filter {
-            (!favoritesOnly || favorites.contains($0.id)) && (group == nil || grouping[$0.id] == group)
+        visibleLooks.filter { look in
+            (!favoritesOnly || favorites.contains(look.id)) &&
+                (group.map { tag in
+                    kind == .daily ? look.feedTags?.contains(tag) == true : grouping[look.id] == tag
+                } ?? true)
         }
     }
 
     func name(_ look: Look) -> String {
-        names[look.id] ?? (kind == .preset ? look.roleName : nil) ?? look.outfitName ?? look.title
+        look.feedTitle ?? names[look.id] ?? (kind == .preset ? look.roleName : nil) ?? look.outfitName ?? look.title
     }
 
     /// The group the list is narrowed to.
@@ -421,7 +459,7 @@ final class LookStore {
         save()
     }
 
-    var favoriteCount: Int { looks.filter { favorites.contains($0.id) }.count }
+    var favoriteCount: Int { visibleLooks.filter { favorites.contains($0.id) }.count }
 
     private var apiKey: String {
         kind == .preset ? PresetGateway.apiKey : settings.looksAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -429,7 +467,17 @@ final class LookStore {
     var isConfigured: Bool { !apiKey.isEmpty && endpoint != nil }
     var active: Look? { looks.first { $0.id == activeID } }
     /// Daily looks are set up and there is something to show.
-    var isReady: Bool { isConfigured && !looks.isEmpty }
+    var isReady: Bool { isConfigured && (!looks.isEmpty || (kind == .daily && lastRefresh != nil)) }
+
+    /// Whether opening the wardrobe asks the server: always for daily looks.
+    var refreshesOnOpen: Bool { kind == .daily ? isConfigured : needsRefresh }
+
+    /// The addresses of the media are about to expire, or there is nothing yet.
+    var needsRefresh: Bool {
+        guard isConfigured else { return false }
+        if kind == .preset { return looks.isEmpty }
+        return audienceOptions.isEmpty || lastRefresh.map { Date().timeIntervalSince($0) >= 45 * 60 } != false
+    }
 
     /// The active look's clips: the copy on disk, or the web address while that is still missing.
     private var ready: [LookClip] {
@@ -442,7 +490,7 @@ final class LookStore {
     /// What a request for `url` has to carry; the key only ever goes to the configured server.
     func headers(for url: URL) -> [String: String] {
         let defaultPort = url.scheme?.lowercased() == "https" ? 443 : 80
-        guard let endpoint, !apiKey.isEmpty,
+        guard kind == .preset, let endpoint, !apiKey.isEmpty,
               url.scheme?.lowercased() == endpoint.scheme?.lowercased(),
               url.host()?.lowercased() == endpoint.host()?.lowercased(),
               (url.port ?? defaultPort) == (endpoint.port ?? defaultPort) else { return [:] }
@@ -535,11 +583,15 @@ final class LookStore {
         await load(from: nextOffset)
     }
 
-    private func load(from cursor: Int?) async {
-        guard isEnabled, sync == nil else { return }
+    private func load(from cursor: Int?, audience requestedAudience: String? = nil) async {
+        guard isEnabled, isConfigured, sync == nil else { return }
         isLoading = true
         let task = Task {
-            await readTopic(from: cursor)
+            if kind == .daily {
+                await readExpressions(audience: requestedAudience ?? audience)
+            } else {
+                await readTopic(from: cursor)
+            }
             status = nil
             isLoading = false
             sync = nil
@@ -633,7 +685,12 @@ final class LookStore {
     }
 
     func pick(_ look: Look) async {
-        await activate(look)
+        if kind == .daily {
+            // Put on what the server has now, not what was listed a moment ago.
+            if let sync { await sync.value } else if needsRefresh, missingCount(look) > 0 { await refresh() }
+        }
+        guard let current = looks.first(where: { $0.id == look.id }) else { return }
+        await activate(current)
     }
 
     /// Switches to a look once its videos are on disk, so the character never goes blank; until
@@ -660,6 +717,9 @@ final class LookStore {
             return
         }
         activeID = look.id
+        for clip in look.clips ?? [] where FileManager.default.fileExists(atPath: videoFile(look.id, clip).path) {
+            oldVersions(look.id, clip).forEach { try? FileManager.default.removeItem(at: $0) }
+        }
         used[look.id] = Date()
         error = nil
         prune()
@@ -686,8 +746,30 @@ final class LookStore {
         (look.clips ?? []).filter { !FileManager.default.fileExists(atPath: videoFile(look.id, $0).path) }.count
     }
 
+    /// Named after the clip and where it came from: an action that is given another video keeps its
+    /// id, and must not go on playing the file downloaded before.
     private func videoFile(_ id: Int, _ clip: LookVideo) -> URL {
-        folder.appendingPathComponent("\(id)/v\(clip.id).mp4")
+        folder.appendingPathComponent("\(id)/v\(clip.id)-\(Self.sourceTag(clip.path)).mp4")
+    }
+
+    /// Files of the same clip from another source, or from before the source was part of the name.
+    private func oldVersions(_ id: Int, _ clip: LookVideo) -> [URL] {
+        let directory = folder.appendingPathComponent(String(id), isDirectory: true)
+        let current = videoFile(id, clip).lastPathComponent
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        return names.filter { $0 != current && ($0 == "v\(clip.id).mp4" || $0.hasPrefix("v\(clip.id)-")) }
+            .map { directory.appendingPathComponent($0) }
+    }
+
+    /// Stays the same when only the signature of an address was renewed.
+    static func sourceTag(_ path: String) -> String {
+        var source = path
+        if var parts = URLComponents(string: path) {
+            let items = (parts.queryItems ?? []).filter { !["expires", "signature"].contains($0.name.lowercased()) }
+            parts.queryItems = items.isEmpty ? nil : items
+            source = parts.string ?? path
+        }
+        return SHA256.hash(data: Data(source.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
     }
 
     private func download(_ path: String, to file: URL) async throws {
@@ -723,17 +805,21 @@ final class LookStore {
     }
 
     /// The look's photo: from memory, else from disk, else downloaded and kept in both.
+    /// Daily ones are kept in memory only, until the server is asked again.
     func picture(_ look: Look) async -> Data? {
         if let data = pictures[look.id] { return data }
         let file = pictureFile(look.id)
-        if let data = await Self.read(file) {
+        if kind == .preset, let data = await Self.read(file) {
             pictures[look.id] = data
             return data
         }
         guard let path = look.photoPath ?? look.thumbPath, let url = remoteURL(path) else { return nil }
-        guard let (data, response) = try? await paced(every: 0.3, { try await URLSession.shared.data(for: request(url)) }),
+        guard let (data, response) = try? await paced(every: kind == .daily ? 0.1 : 0.3, { try await URLSession.shared.data(for: request(url)) }),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        // A refresh may have brought another cover meanwhile; this one must not take its place.
+        if let latest = looks.first(where: { $0.id == look.id }), (latest.photoPath ?? latest.thumbPath) != path { return data }
         pictures[look.id] = data
+        guard kind == .preset else { return data }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
         return data
@@ -757,6 +843,149 @@ final class LookStore {
 
     private func portraitKey(_ look: Look) -> NSString {
         "\(look.id) \(look.photoPath ?? look.thumbPath ?? "")" as NSString
+    }
+
+    // MARK: Daily expressions
+
+    static let dailyServiceURL = "https://noomi-moments.benson.in.net"
+
+    private struct FeedResponse<Value: Decodable>: Decodable {
+        let code: Int
+        let message: String
+        let data: Value?
+    }
+
+    private struct FeedTag: Decodable {
+        let name: String
+    }
+
+    private struct FeedOptions: Decodable {
+        struct Tags: Decodable {
+            let expressions: [FeedTag]
+        }
+        let tags: Tags
+        let audience: [AudienceOption]
+    }
+
+    private struct ExpressionPage: Decodable {
+        let items: [Expression]
+        let tags: [FeedTag]
+        let nextBeforeId: Int
+    }
+
+    private struct Expression: Decodable {
+        struct Action: Decodable {
+            let id: String
+            let name: String
+            let enabled: Bool
+            let videoUrl: String?
+            let tags: [String]
+        }
+        let id: Int
+        let title: String
+        let description: String?
+        let audience: String
+        let enabled: Bool
+        let coverUrl: String?
+        let tags: [String]
+        let actions: [Action]
+    }
+
+    private func feed<Value: Decodable>(_ resource: String, query: [URLQueryItem] = [],
+                                        token: String) async throws -> Value {
+        var components = URLComponents(string: Self.dailyServiceURL)!
+        components.path = "/api/public/noomi-" + resource
+        if !query.isEmpty { components.queryItems = query }
+        guard let url = components.url else { throw ServiceError(message: "形象接口地址无效") }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        request.setValue(token, forHTTPHeaderField: "X-Feed-Access-Token")
+        let (data, response) = try await paced(every: 0.3) { try await URLSession.shared.data(for: request) }
+        try ServiceError.check(response, body: data)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let envelope = try decoder.decode(FeedResponse<Value>.self, from: data)
+        guard envelope.code == 200, let result = envelope.data else {
+            throw ServiceError(message: envelope.message)
+        }
+        return result
+    }
+
+    private func readExpressions(audience requested: String) async {
+        let token = apiKey
+        error = nil
+        status = "后台同步中…"
+        do {
+            let options: FeedOptions = try await feed("options",
+                query: [URLQueryItem(name: "audience", value: requested)], token: token)
+            let scope = options.audience.contains { $0.value == requested }
+                ? requested : options.audience.first { $0.default }?.value ?? "normal"
+            var tags: Set<String> = scope == requested ? Set(options.tags.expressions.map(\.name)) : []
+            let audienceQuery = URLQueryItem(name: "audience", value: scope)
+            var entries: [Int: Expression] = [:]
+            var seen: Set<Int> = []
+            var cursor = 0
+            repeat {
+                var query = [URLQueryItem(name: "limit", value: "100"), audienceQuery]
+                if cursor != 0 { query.append(URLQueryItem(name: "before_id", value: String(cursor))) }
+                let page: ExpressionPage = try await feed("expressions", query: query, token: token)
+                for item in page.items where item.enabled { entries[item.id] = item }
+                tags.formUnion(page.tags.map(\.name))
+                cursor = page.nextBeforeId
+                guard cursor == 0 || (cursor > 0 && seen.insert(cursor).inserted) else {
+                    throw ServiceError(message: "形象接口分页未前进")
+                }
+            } while cursor != 0
+            guard token == apiKey else { return }
+
+            let previous = Dictionary(uniqueKeysWithValues: looks.map { ($0.id, $0) })
+            let updated = entries.values.compactMap { expressionLook($0, previous: previous[$0.id]) }
+                .sorted { $0.id > $1.id }
+            let valid = Set(updated.map(\.id))
+            let retained = looks.filter {
+                scope != "all" && ($0.feedAudience ?? "normal") != scope && !valid.contains($0.id)
+            }
+            let retainedIDs = Set(retained.map(\.id))
+            for id in previous.keys where !valid.contains(id) && !retainedIDs.contains(id) { remove(id) }
+            pictures = [:]
+            portraits.removeAllObjects()
+            coverVersion += 1
+            hasAnswer = true
+            looks = (updated + retained).sorted { $0.id > $1.id }
+            audience = scope
+            audienceOptions = options.audience
+            groups = tags.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            if let selectedGroup, !tags.contains(selectedGroup) { self.selectedGroup = nil }
+            nextOffset = 0
+            lastRefresh = Date()
+            note = "当前分级共 \(updated.count) 套，新增 \(updated.count { previous[$0.id] == nil }) 套"
+            error = nil
+            save()
+        } catch {
+            self.error = describe(error)
+        }
+    }
+
+    private func expressionLook(_ item: Expression, previous: Look?) -> Look? {
+        let old = Dictionary(uniqueKeysWithValues: (previous?.clips ?? []).map { ($0.id, $0) })
+        var ids: Set<Int> = []
+        var videos: [LookVideo] = []
+        for action in item.actions where action.enabled {
+            guard let path = action.videoUrl, !path.isEmpty else { continue }
+            // Stable across refreshes and independent of the order and signed media URL.
+            let digest = SHA256.hash(data: Data(action.id.utf8))
+            let id = Int(digest.prefix(8).reduce(UInt64.zero) { ($0 << 8) | UInt64($1) } & UInt64(Int.max))
+            guard ids.insert(id).inserted else { continue }
+            var video = old[id] ?? LookVideo(id: id, name: action.name, path: path,
+                                              scenes: LookSlot.guess(action.name).map(\.rawValue))
+            video.name = action.name
+            video.path = path
+            videos.append(video)
+        }
+        guard !videos.isEmpty else { return nil }
+        let tags = Set(item.tags + item.actions.filter(\.enabled).flatMap(\.tags))
+        return Look(id: item.id, date: previous?.date ?? .distantPast, text: item.description ?? item.title,
+                    photoPath: item.coverUrl, clips: videos, tagged: ids.isSubset(of: Set(old.keys)) ? previous?.tagged : nil,
+                    feedTitle: item.title, feedTags: tags.sorted(), feedAudience: item.audience)
     }
 
     // MARK: Gateway
@@ -784,7 +1013,7 @@ final class LookStore {
     }
 
     private var endpoint: URL? {
-        let address = kind == .preset ? PresetGateway.address : settings.prefs.looksURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = kind == .preset ? PresetGateway.address : Self.dailyServiceURL + "/api/public/noomi-expressions"
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
               scheme == "https" || scheme == "http", url.host()?.isEmpty == false else { return nil }
         return url
@@ -793,6 +1022,7 @@ final class LookStore {
     private func request(_ url: URL) -> URLRequest {
         var request = URLRequest(url: url)
         request.timeoutInterval = 60
+        if kind == .daily { request.cachePolicy = .reloadIgnoringLocalCacheData }
         request.allHTTPHeaderFields = headers(for: url)
         return request
     }
@@ -876,9 +1106,9 @@ final class LookStore {
     }
 
     private func describe(_ error: Error) -> String {
-        if error.localizedDescription.hasPrefix("HTTP 429") { return "Telegram 一直在限流，已加载的都保留着，过几分钟再点刷新。" }
+        if error.localizedDescription.hasPrefix("HTTP 429") { return "形象接口正在限流，已加载的内容仍可使用，过几分钟再点刷新。" }
         if error.localizedDescription.hasPrefix("HTTP 401") {
-            return kind == .preset ? "其他形象暂时无法访问，请更新 Noomi 后再试。" : "形象接口的 API Key 不对，请检查。"
+            return kind == .preset ? "其他形象暂时无法访问，请更新 Noomi 后再试。" : "每日形象的访问 Token 无效，请检查是否填错或已停用。"
         }
         return "形象加载失败：\(error.localizedDescription)"
     }
@@ -886,7 +1116,9 @@ final class LookStore {
     private func save() {
         let saved = Saved(looks: looks, activeID: activeID,
                           lastRefresh: lastRefresh, nextOffset: nextOffset, used: used,
-                          favorites: favorites.sorted(), groups: groups, grouping: grouping, names: names)
+                          favorites: favorites.sorted(), groups: groups, grouping: grouping, names: names,
+                          audience: kind == .daily ? audience : nil,
+                          audienceOptions: kind == .daily ? audienceOptions : nil)
         if let data = try? JSONEncoder().encode(saved) {
             try? data.write(to: indexURL, options: .atomic)
         }

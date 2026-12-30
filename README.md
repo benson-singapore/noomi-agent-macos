@@ -99,7 +99,7 @@ A native macOS AI companion for screenshot chat, spoken replies, voice calls, ba
 <details>
 <summary><strong>从自己的接口加载每日形象</strong></summary>
 
-每日形象默认关闭。在「设置 → 换装」勾选「开启每日形象（接口）」，再填写自己的消息接口地址和 API Key。接口需要按[对接文档](docs/daily-looks-api.md)实现，常见做法是包装一个 Telegram 话题：发一张带 `#Noomi穿着` 说明的照片和一组视频，点击「加载每日形象」。视频文件名可以标明动作，方便按场景分配。
+每日形象默认关闭。在「设置 → 换装」开启每日形象，再填写 Noomi Moments 的访问 Token 并加载。每日形象的封面、动作视频和分组来自[表情接口](docs/daily-looks-api.md)。
 
 <p align="center">
   <img src="docs/images/wardrobe.png" width="440" alt="接入每日形象服务后，按日期浏览服装和动作视频">

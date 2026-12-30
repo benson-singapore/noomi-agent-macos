@@ -40,7 +40,7 @@ struct WardrobeSettings: View {
                 pulled = false
             }
         }
-        .task(id: source) { if source != .local, looks.isConfigured, looks.looks.isEmpty { await looks.refresh() } }
+        .task(id: source) { if source != .local, looks.refreshesOnOpen { await looks.refresh() } }
         .task(id: looks.looks.map(\.id)) { await model.nameLooks() }
         .sheet(item: $viewing) { look in
             LookVideos(store: looks, look: look, settings: model.settings, retag: { await model.retag(look, in: looks) }) { choose(look) }
@@ -61,13 +61,13 @@ struct WardrobeSettings: View {
                 get: { model.settings.prefs.usesDailyLooks },
                 set: { enabled in
                     model.settings.prefs.setDailyLooks(enabled)
-                    if enabled, looks.isConfigured { Task { await looks.refresh() } }
+                    if enabled, model.looks.isConfigured { Task { await model.looks.refresh() } }
                 }))
             Spacer()
             Link("查看对接文档", destination: Self.guide)
                 .buttonStyle(.bordered)
         }
-        Text("从你自己的服务器加载形象。需要按对接文档实现接口，再填写接口地址和 API Key。")
+        Text("从 Noomi Moments 加载每日形象。在接口设置中填写访问 Token。")
             .font(.caption).foregroundStyle(.secondary)
         Divider().padding(.vertical, 4)
     }
@@ -148,6 +148,7 @@ struct WardrobeSettings: View {
         HStack(alignment: .center, spacing: 10) {
             title("形象库")
             FavoritesTabs(favoritesOnly: $settings.prefs.wardrobeFavoritesOnly, count: looks.favoriteCount)
+            if source == .daily { AudienceFilter(store: looks) }
             GroupFilter(store: looks, group: Binding(get: { looks.selectedGroup }, set: { looks.selectedGroup = $0 }))
             Text(status)
                 .font(.caption)
@@ -155,7 +156,7 @@ struct WardrobeSettings: View {
                 .lineLimit(2)
             Spacer()
             if looks.isLoading { ProgressView().controlSize(.small) }
-            if source == .daily, let newest = looks.looks.first, looks.activeID != newest.id || !inUse {
+            if source == .daily, let newest = looks.visibleLooks.first, looks.activeID != newest.id || !inUse {
                 Button("换回今日") { choose(newest) }
             }
             Button("刷新", systemImage: "arrow.clockwise") { Task { await looks.refresh() } }
@@ -166,12 +167,13 @@ struct WardrobeSettings: View {
         box {
             let shown = looks.listed(favoritesOnly: settings.prefs.wardrobeFavoritesOnly,
                                      group: looks.selectedGroup)
-            if looks.looks.isEmpty {
-                Text(looks.error ?? (looks.isLoading ? "正在拉取形象…" : "还没有形象，点右上角刷新。"))
+            if looks.visibleLooks.isEmpty {
+                Text(looks.error ?? (looks.isLoading ? "正在拉取形象…" : "当前分级没有可播放的形象。"))
                     .font(.callout).foregroundStyle(looks.error == nil ? Color.secondary : .red)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else if shown.isEmpty, looks.selectedGroup != nil {
-                Text("这个分组里还没有形象。在“全部分组”里点形象下面的“查看视频”，就可以把它分到这里。")
+                Text(source == .daily ? "当前筛选没有匹配的形象。"
+                    : "这个分组里还没有形象。在“全部分组”里点形象下面的“查看视频”，就可以把它分到这里。")
                     .font(.callout).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120)
             } else if shown.isEmpty {
@@ -228,14 +230,13 @@ struct WardrobeSettings: View {
         @Bindable var settings = model.settings
         VStack(alignment: .leading, spacing: 10) {
             LabeledContent("接口地址") {
-                TextField("接口地址", text: $settings.prefs.looksURL,
-                          prompt: Text("填写你的消息接口地址")).labelsHidden()
+                Text(LookStore.dailyServiceURL).textSelection(.enabled)
             }
-            LabeledContent("API Key") {
-                SecureField("API Key", text: $settings.looksAPIKey, prompt: Text("保存在钥匙串")).labelsHidden()
+            LabeledContent("访问 Token") {
+                SecureField("访问 Token", text: $settings.looksAPIKey, prompt: Text("保存在钥匙串")).labelsHidden()
             }
             if !looks.isReady {
-                Text("接口格式见上方的对接文档。还没有接口时，可在「本地上传」里使用内置形象或导入素材。")
+                Text("访问 Token 在 Noomi Moments 后台的「访问凭证」中创建。")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("加载每日形象") {

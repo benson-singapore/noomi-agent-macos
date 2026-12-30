@@ -1074,7 +1074,7 @@ final class AppModel {
         naming = true
         defer { naming = false }
         while true {
-            let batch = Array(looks.looks.filter { looks.names[$0.id] == nil }.prefix(30))
+            let batch = Array(looks.looks.filter { $0.feedTitle == nil && looks.names[$0.id] == nil }.prefix(30))
             guard !batch.isEmpty else { return }
             let list = batch.enumerated().map {
                 "\($0.offset): \($0.element.summary.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(80))"

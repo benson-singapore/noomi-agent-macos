@@ -58,10 +58,8 @@ struct LookSettings: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if settings.prefs.globalHotKey || settings.prefs.chatHotKey {
-                    Picker("卡片弹出位置", selection: $settings.prefs.cardPosition) {
-                        ForEach(CardPlacement.allCases) { Text($0.title).tag($0) }
-                    }
+                Picker("卡片弹出位置", selection: $settings.prefs.cardPosition) {
+                    ForEach(CardPlacement.allCases) { Text($0.title).tag($0) }
                 }
                 Toggle("在全屏应用上也显示", isOn: $settings.prefs.fullScreenVisible)
                 Toggle("全局快捷键打开聊天内容", isOn: $settings.prefs.chatHotKey)

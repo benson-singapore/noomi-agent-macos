@@ -13,7 +13,7 @@ final class WardrobeState {
     var query = ""
 }
 
-/// A frosted card of every look, opened by a shortcut at the pointer: pick one and she changes.
+/// A frosted card of every look, opened by a shortcut: pick one and she changes.
 final class WardrobePanelController: NSObject, NSWindowDelegate {
     private let model: AppModel
     private let panel = FloatingPanel()
@@ -22,6 +22,7 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
     private var clickMonitors: [Any] = []
     private var keyMonitor: Any?
     private var observing = false
+    private static let positionKey = "wardrobePanelPosition"
 
     /// The fewest columns, which the header needs the width of.
     static let columns = 5
@@ -67,7 +68,16 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
         state.query = ""
         state.visible = true
         corner = nil
-        place(at: NSEvent.mouseLocation)
+        placement = model.settings.prefs.cardPosition
+        origin = NSEvent.mouseLocation
+        if placement == .last,
+           let saved = UserDefaults.standard.string(forKey: Self.positionKey).map(NSPointFromString),
+           NSScreen.screens.contains(where: { $0.frame.contains(saved) }) {
+            origin = saved
+        } else if placement == .last {
+            placement = .center
+        }
+        reposition()
         panel.orderFrontRegardless()
         panel.makeKey()
         watch()
@@ -80,6 +90,8 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
     func close() {
         guard state.visible else { return }
         state.visible = false
+        let center = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+        UserDefaults.standard.set(NSStringFromPoint(center), forKey: Self.positionKey)
         unwatch()
         withAnimation(.easeIn(duration: 0.18)) { state.amount = 0 }
         hideTask?.cancel()
@@ -114,6 +126,7 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
     }
 
     private var origin = NSPoint.zero
+    private var placement: CardPlacement = .center
     /// Keep the top-left fixed when the list changes after a move or resize.
     private var corner: NSPoint?
     private var placing = false
@@ -157,23 +170,20 @@ final class WardrobePanelController: NSObject, NSWindowDelegate {
         }
     }
 
-    private func place(at pointer: NSPoint) {
-        origin = pointer
-        reposition()
-    }
-
     private func reposition() {
-        let pointer = origin
-        let display = corner == nil ? NSScreen.screens.first { $0.frame.contains(pointer) } : panel.screen
+        let display = corner == nil ? NSScreen.screens.first { $0.frame.contains(origin) } : panel.screen
         guard let screen = (display ?? NSScreen.main)?.visibleFrame else { return }
         let size = CGSize(width: min(width, screen.width - 16),
                           height: min(model.settings.prefs.wardrobeHeight ?? height, screen.height - 16))
-        var x = pointer.x - size.width / 2
-        var y = pointer.y - size.height - 14
-        if y < screen.minY + 8 { y = min(pointer.y + 14, screen.maxY - size.height - 8) }
+        let anchor = placement == .center ? NSPoint(x: screen.midX, y: screen.midY) : origin
+        var x = anchor.x - size.width / 2
+        var y = anchor.y - size.height / 2
         if let corner {
             x = corner.x
             y = corner.y - size.height
+        } else if placement == .pointer {
+            y = anchor.y - size.height - 14
+            if y < screen.minY + 8 { y = anchor.y + 14 }
         }
         x = min(max(x, screen.minX + 8), screen.maxX - size.width - 8)
         y = min(max(y, screen.minY + 8), screen.maxY - size.height - 8)

@@ -242,7 +242,7 @@ struct Preferences: Codable {
     }
 
     var cardPosition: CardPlacement {
-        get { cardPlacement ?? .pointer }
+        get { cardPlacement ?? .center }
         set { cardPlacement = newValue }
     }
 

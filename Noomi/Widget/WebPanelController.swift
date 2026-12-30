@@ -255,6 +255,7 @@ final class WebPanelController: NSObject {
         }
         super.init()
         panel.allowsKey = true
+        panel.onEscape = { [weak self] in self?.close() }
         let actions = WebPanelActions(
             minimize: { [weak self] in self?.minimize() },
             quit: { [weak self] in if let id = self?.state.entry?.id { self?.quit(id) } },

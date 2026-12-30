@@ -6,6 +6,9 @@ class FloatingPanel: NSPanel {
     var allowsKey = false
     /// Called for ⌘V; return true when the pasteboard was taken (a picture) and the field should not see it.
     var onPaste: (() -> Bool)?
+    /// Called for Esc when nothing inside had a use for it: a web page, a text field and an input
+    /// method that is still composing all come first.
+    var onEscape: (() -> Void)?
     override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
 
@@ -38,6 +41,13 @@ class FloatingPanel: NSPanel {
             ignoresMouseEvents = covered
         }
     }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, let onEscape { return onEscape() }
+        super.keyDown(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
 
     // The app is rarely "active", so make sure editing shortcuts still reach the field.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
